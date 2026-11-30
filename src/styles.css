@@ -566,6 +566,9 @@ canvas { display: block; }
 .canvas-base, .canvas-probe, .canvas-over { position: absolute; inset: 0; cursor: crosshair; }
 /* базовый слой (сетка + плата) не принимает события — они у оверлея */
 .canvas-base, .canvas-probe { pointer-events: none; }
+/* холст WebGL со сценой документа: не показывается сам, его битмап вставляется
+   в .canvas-base через drawImage (порядок слоёв контролирует базовый эффект) */
+.canvas-gl { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
 .canvas-probe { opacity: 0; }
 .canvas-probe.is-active { animation: probe-blink 1s steps(1, end) infinite; }
 @keyframes probe-blink {

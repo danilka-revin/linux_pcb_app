@@ -55,6 +55,8 @@ import {
   penPressure, TAP_SLOP_PX, TwoFingerGesture,
 } from './input/stylus';
 import { pressureWidth, strokeToTracks, type StrokeSample } from './pcb/freedraw';
+// быстрая отрисовка платы через WebGL: сцена собирается при правке, кадр — один draw call
+import { buildScene, GlScene, type Scene } from './pcb/glscene';
 
 // ЧПУ открывают редко; CAM и его интерфейс загружаются по запросу, не при старте редактора.
 const CncDialog = lazy(() => import('./ui/cnc').then((m) => ({ default: m.CncDialog })));
@@ -688,6 +690,19 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
   } | null>(null);
   /** Текущий штрих стилусом (свободное рисование дорожки с шириной от нажима). */
   const penStroke = useRef<{ samples: StrokeSample[]; layer: 'k1' | 'k2'; baseW: number } | null>(null);
+  // ---------------- быстрый рендер: WebGL-сцена документа ----------------
+  // Примитивы платы собираются в вершинный батч при правке (см. pcb/glscene.ts),
+  // а панорама/масштаб — это один draw call с новой матрицей вида. Текст и
+  // размерные линии остаются обычным canvas поверх. 'psbees.gl' = '0' — старый путь.
+  const glRef = useRef<HTMLCanvasElement>(null);
+  const glSceneRef = useRef<GlScene | null>(null);
+  const glCache = useRef<{ key: [unknown, unknown, unknown, unknown, unknown]; scene: Scene } | null>(null);
+  const [glTick, setGlTick] = useState(0);
+  const glEnabled = useMemo(() => {
+    if (typeof document === 'undefined') return false;
+    try { if (localStorage.getItem('psbees.gl') === '0') return false; } catch { /* приватный режим */ }
+    return GlScene.available();
+  }, []);
   const [dragTick, setDragTick] = useState(0);
   const dragTickRef = useRef(0);
   dragTickRef.current = dragTick;
@@ -3305,6 +3320,19 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
     return boardShape(doc, outlineEnts as any);
   }, [outlineKey]);
 
+  // WebGL-сцена документа: создаётся один раз; при потере контекста — пересоздаётся
+  // (браузер может отобрать WebGL под нагрузкой — тогда просто вернётся старый путь).
+  useEffect(() => {
+    if (!glEnabled) return;
+    const cv = glRef.current;
+    if (!cv) return;
+    const scene = new GlScene(cv, () => setGlTick((t) => t + 1));
+    if (!scene.ok) return;
+    glSceneRef.current = scene;
+    glCache.current = null;
+    return () => { scene.dispose(); glSceneRef.current = null; };
+  }, [glEnabled, glTick]);
+
   // ---------------- отрисовка: базовый слой (сетка + плата) ----------------
   // Перерисовывается только когда меняются плата/вид/слои/выделение/тема —
   // движение мыши базовый слой НЕ трогает (кроме старта/конца перетаскивания).
@@ -3361,7 +3389,42 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
       // DRC и экспорт их по-прежнему видят)
       const skip = hiddenEnts.size ? hiddenEnts : null;
       const dragNow = drag.current;
-      if (dragNow?.mode === 'move' && dragNow.moved && dragFilter?.mode === 'move') {
+      const dragActive = (dragNow?.mode === 'move' && dragNow.moved) || (dragNow?.mode === 'node' && dragNow.moved);
+      const gl = glEnabled ? glSceneRef.current : null;
+      if (gl && !dragActive) {
+        // Быстрый путь: готовая сцена WebGL (пересобирается только при правке
+        // платы/слоёв/темы), кадр панорамы и зума — один draw call. Список
+        // кэша — по идентичности: сцена строится после применения темы, цвета
+        // берутся из актуального COLORS.
+        const key: [unknown, unknown, unknown, unknown, unknown] = [zEnts, hidden, hiddenEnts, theme, colors];
+        const cached = glCache.current;
+        const stale = !cached || cached.key[0] !== key[0] || cached.key[1] !== key[1]
+          || cached.key[2] !== key[2] || cached.key[3] !== key[3] || cached.key[4] !== key[4];
+        if (stale) {
+          const scene = buildScene(zEnts, {
+            hidden, skip,
+            colors: {
+              board: COLORS.board, k1: COLORS.k1, k2: COLORS.k2, s1: COLORS.s1, s2: COLORS.s2,
+              outline: COLORS.outline, both: COLORS.both, holeFill: COLORS.holeFill, holeRing: COLORS.holeRing,
+            },
+          });
+          glCache.current = { key, scene };
+          gl.setScene(scene);
+        }
+        gl.render(view, size.w, size.h, dpr);
+        ctx.drawImage(glRef.current!, 0, 0, size.w, size.h);
+        // текст и размерные линии — обычным canvas поверх (шрифты и стрелки)
+        const textOpts = { hidden, skip: skip && skip.size ? skip : undefined };
+        for (let i = 0; i < zEnts.length; i++) {
+          const ent = zEnts[i];
+          if (ent.kind !== 'text' && ent.kind !== 'dim') continue;
+          if (zBoxes) {
+            const k = i * 4;
+            if (zBoxes[k + 2] < clip.x1 || zBoxes[k] > clip.x2 || zBoxes[k + 3] < clip.y1 || zBoxes[k + 1] > clip.y2) continue;
+          }
+          drawEnt(ctx, view, ent, textOpts);
+        }
+      } else if (dragNow?.mode === 'move' && dragNow.moved && dragFilter?.mode === 'move') {
         // во время перетаскивания не рисуем выбранное в базе — оно в оверлее
         drawFlat(ctx, view, dragFilter.ents, hidden, clip, null, skip);
       } else if (dragNow?.mode === 'node' && dragNow.moved && dragFilter?.mode === 'node') {
@@ -4944,6 +5007,8 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
         {leftColumn}
 
         <div className="canvas-wrap" ref={wrapRef}>
+          {/* скрытый холст WebGL: сцена документа вставляется в базовый слой drawImage */}
+          <canvas ref={glRef} aria-hidden="true" className="canvas-gl" />
           {/* базовый слой: сетка + плата (не реагирует на мышь) */}
           <canvas ref={baseRef} className="canvas-base" />
           <canvas ref={probeRef} aria-hidden="true"
