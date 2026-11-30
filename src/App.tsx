@@ -49,6 +49,12 @@ import { StatsDialog } from './ui/stats';
 import { ImageImportDialog } from './ui/image-import';
 import { alignSnap, collectSnapTagged, nearestSnap, selBBox, type AlignGuide, type SnapKind } from './pcb/snapguide';
 import { download, makeZip } from './pcb/zip';
+// ввод стилуса/пальцев на планшетах: palm rejection, нажим, жесты щипком
+import {
+  coalescedSamples, gestureView, isPalmTouch, makePenTracker, notePenUp, notePointer,
+  penPressure, TAP_SLOP_PX, TwoFingerGesture,
+} from './input/stylus';
+import { pressureWidth, strokeToTracks, type StrokeSample } from './pcb/freedraw';
 
 // ЧПУ открывают редко; CAM и его интерфейс загружаются по запросу, не при старте редактора.
 const CncDialog = lazy(() => import('./ui/cnc').then((m) => ({ default: m.CncDialog })));
@@ -246,6 +252,19 @@ type Drag =
   | { mode: 'marquee'; startWorld: M.Pt; curWorld: M.Pt }
   | { mode: 'node'; entId: string; idx: number; doc0: M.Doc; moved: boolean; startWorld: M.Pt; preview?: M.Pt; cache?: M.Entity }
   | { mode: 'comment'; commentId: string; moved: boolean; startWorld: M.Pt; origin: M.Pt; preview: M.Pt };
+
+/**
+ * Мини-событие нажатия: React-событие приводится к этому виду, чтобы можно было
+ * «повторить» нажатие по поднятию пальца (тап-семантика на планшетах: палец
+ * выполняет действие по поднятию, когда понятно, что это тап, а не жест).
+ */
+type DownEvent = {
+  clientX: number; clientY: number;
+  altKey: boolean; shiftKey: boolean; button: number;
+  pointerType: string; pressure: number;
+  preventDefault?: () => void;
+  capture?: () => void;
+};
 
 /** Что писать справа после того, как узел поставлен двойным кликом. */
 const NODE_HINT = 'Узел поставлен — тяните его мышью или задайте X/Y справа.';
@@ -652,6 +671,23 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
   /** отменённые состояния: последнее — ближайшее к возврату (Ctrl+Y) */
   const future = useRef<HistStep[]>([]);
   const drag = useRef<Drag | null>(null);
+  // ---------------- стилус и пальцы (планшеты) ----------------
+  /** Palm rejection: касания ладони игнорируются, пока/после работы стилусом. */
+  const palmRef = useRef(makePenTracker());
+  /** Жест двумя пальцами: панорама центроидом + масштаб щипком. */
+  const gestureRef = useRef(new TwoFingerGesture());
+  /** Вид на момент старта жеста (жест считается от него, без накопления ошибки). */
+  const gestureView0 = useRef<View | null>(null);
+  /**
+   * Отложенное нажатие (тап-семантика планшетов): палец выполняет действие по
+   * поднятию, когда понятно, что это тап, а не жест/перетаскивание. Стилус в
+   * режиме «Дорожка» тоже ждёт: тап — прежняя точка полилинии, протяжка — штрих.
+   */
+  const pendingTap = useRef<{
+    ev: DownEvent; px: number; py: number; moved: boolean; id: number;
+  } | null>(null);
+  /** Текущий штрих стилусом (свободное рисование дорожки с шириной от нажима). */
+  const penStroke = useRef<{ samples: StrokeSample[]; layer: 'k1' | 'k2'; baseW: number } | null>(null);
   const [dragTick, setDragTick] = useState(0);
   const dragTickRef = useRef(0);
   dragTickRef.current = dragTick;
@@ -2472,10 +2508,64 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const { px, py } = getPos(e);
+    const now = performance.now();
+    notePointer(palmRef.current, e, now);
+    // ладонь на планшете: касание игнорируется целиком (palm rejection)
+    if (isPalmTouch(palmRef.current, e, now)) { e.preventDefault(); return; }
+
+    const g = gestureRef.current;
+    if (e.pointerType === 'touch') {
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* палец уже поднят */ }
+      g.down(e.pointerId, px, py);
+      if (g.active) {
+        // жест двумя пальцами: панорама/масштаб; drag инструмента отменяется
+        if (!gestureView0.current) gestureView0.current = view;
+        drag.current = null;
+        pendingTap.current = null;
+        return;
+      }
+      if (g.residue) return; // остаток жеста: этот палец ничего не делает
+    }
+
+    const ev: DownEvent = {
+      clientX: e.clientX, clientY: e.clientY,
+      altKey: e.altKey, shiftKey: e.shiftKey, button: e.button,
+      pointerType: e.pointerType, pressure: e.pressure,
+      preventDefault: () => e.preventDefault(),
+      capture: () => { try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* палец уже поднят */ } },
+    };
+
+    // Тап-семантика планшетов: палец выполняет действие по поднятию (чтобы второй
+    // палец в жесте ничего не наставил), стилус в «Дорожке» — тап или штрих с
+    // нажимом. Остальное (мышь, стилус в прочих инструментах) — как раньше.
+    const b0 = e.button === 0;
+    const touch = e.pointerType === 'touch';
+    const pen = e.pointerType === 'pen';
+    const dragType = tool === 'select' && !pasteTpl;
+    const penStrokeStart = pen && b0 && tool === 'track' && (!draft || draft.t !== 'track');
+    if ((touch && b0 && !dragType) || penStrokeStart) {
+      pendingTap.current = { ev, px, py, moved: false, id: e.pointerId };
+      if (penStrokeStart) {
+        const w0 = toWorld(view, px, py);
+        penStroke.current = {
+          samples: [{ x: w0.x, y: w0.y, pressure: penPressure(e) }],
+          layer: activeCu, baseW: defs.trackW,
+        };
+      }
+      return;
+    }
+
+    handleDown(ev);
+  };
+
+  /** Действие нажатия (кнопка 0 и прочие) — вынесено, чтобы тап пальцем/стилусом
+   *  можно было выполнить по поднятию, когда понятно, что это тап, а не жест. */
+  const handleDown = (e: DownEvent) => {
+    const { px, py } = getPos(e);
     if (e.button === 1) {
-      e.preventDefault();
+      e.preventDefault?.();
       drag.current = { mode: 'pan', startPx: { x: px, y: py }, view0: view };
-      e.currentTarget.setPointerCapture(e.pointerId);
+      e.capture?.();
       return;
     }
     const w = toWorld(view, px, py);
@@ -2491,7 +2581,7 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
       finishOrCancel(); return;
     }
     if (e.button !== 0) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    e.capture?.();
 
     if (pasteTpl) { dropPaste(sp); return; }
 
@@ -2786,7 +2876,42 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
   }, [view.s, defs.grid, snapPt]);
 
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const now = performance.now();
+    notePointer(palmRef.current, e, now);
+    if (isPalmTouch(palmRef.current, e, now)) return;
     const { px, py } = getPos(e);
+
+    // жест двумя пальцами: панорама центроидом + масштаб щипком
+    const g = gestureRef.current;
+    if (e.pointerType === 'touch' && g.has(e.pointerId)) {
+      const cur = g.move(e.pointerId, px, py);
+      const base = g.base;
+      const v0 = gestureView0.current;
+      if (cur && base && v0) {
+        setView({ ...gestureView(base, cur, v0), mir: v0.mir });
+        return;
+      }
+      if (g.residue) return; // остаток жеста: этот палец ничего не делает
+      // одиночный палец: жеста нет — обычная обработка ниже (перетаскивания)
+    }
+
+    // отложенный тап/штрих: следим за «это уже перетаскивание», штрих стилусом
+    // собираем из буфера высокой частоты — кривая получается гладкой
+    const tap = pendingTap.current;
+    const stroke = penStroke.current;
+    if (tap && e.pointerId === tap.id) {
+      if (!tap.moved && Math.hypot(px - tap.px, py - tap.py) > TAP_SLOP_PX) tap.moved = true;
+      if (stroke && e.pointerType === 'pen') {
+        const rect = overRef.current!.getBoundingClientRect();
+        for (const s of coalescedSamples(e)) {
+          const ww = toWorld(view, s.x - rect.left, s.y - rect.top);
+          const last = stroke.samples[stroke.samples.length - 1];
+          if (!last || Math.hypot(ww.x - last.x, ww.y - last.y) > 1e-6)
+            stroke.samples.push({ x: ww.x, y: ww.y, pressure: s.pressure });
+        }
+      }
+    }
+
     const w = toWorld(view, px, py);
     const terminal = tool === 'track' ? trackTerminal(w, e.altKey) : null;
     const sp = terminal ? { x: terminal.x, y: terminal.y } : snapPt(w, e.altKey);
@@ -2798,6 +2923,44 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
   };
 
   const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const now = performance.now();
+    notePointer(palmRef.current, e, now);
+    if (e.pointerType === 'pen') notePenUp(palmRef.current);
+
+    const g = gestureRef.current;
+    const tap = pendingTap.current;
+    if (e.pointerType === 'touch') {
+      const wasGesture = g.active || g.residue;
+      g.up(e.pointerId);
+      if (g.touches === 0) gestureView0.current = null;
+      if (wasGesture || g.residue) {
+        // жест или его остаток: отложенный тап отменяется
+        if (tap && e.pointerId === tap.id) { pendingTap.current = null; penStroke.current = null; }
+        return;
+      }
+      if (tap && e.pointerId === tap.id) {
+        pendingTap.current = null;
+        if (!tap.moved) handleDown(tap.ev); // тап: то же действие, что было бы по нажатию мышью
+        return;
+      }
+      // drag-режимы (перетаскивание, маркиза) — обычный путь ниже
+    } else if (isPalmTouch(palmRef.current, e, now)) return;
+
+    // стилус: тап — прежняя точка дорожки; штрих — дорожки с шириной от нажима
+    if (tap && e.pointerId === tap.id) {
+      pendingTap.current = null;
+      const stroke = penStroke.current;
+      penStroke.current = null;
+      if (!tap.moved) {
+        handleDown(tap.ev);
+      } else if (stroke) {
+        const tracks = strokeToTracks(stroke.samples, stroke.baseW, stroke.layer);
+        if (tracks)
+          addEnts(tracks, tracks.length > 1 ? `Штрих стилусом: ${tracks.length} дорожки` : 'Дорожка стилусом');
+      }
+      return;
+    }
+
     // дожидаться кадра нельзя: применяем последнее движение сразу
     if (moveRaf.current) { cancelAnimationFrame(moveRaf.current); flushMove(); }
     const d = drag.current;
@@ -3506,6 +3669,20 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
           const q = toPx(p.x, p.y);
           ctx.fillRect(q.px - 1.5, q.py - 1.5, 3, 3);
         });
+      }
+
+      // штрих стилусом (свободное рисование дорожки): ширина участков — от нажима
+      const strokeNow = penStroke.current;
+      if (strokeNow && strokeNow.samples.length > 1) {
+        const pts = strokeNow.samples;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = strokeNow.layer === 'k1' ? COLORS.k1 : COLORS.k2;
+        for (let i = 1; i < pts.length; i++) {
+          ctx.lineWidth = Math.max(pressureWidth(strokeNow.baseW, pts[i].pressure) * view.s, 1);
+          const a = toPx(pts[i - 1].x, pts[i - 1].y), b = toPx(pts[i].x, pts[i].y);
+          ctx.beginPath(); ctx.moveTo(a.px, a.py); ctx.lineTo(b.px, b.py); ctx.stroke();
+        }
       }
 
       // черновик полигона
@@ -4784,6 +4961,14 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
+            onPointerCancel={(e) => {
+              // браузер прервал указатель (жест/штрих): ничего не коммитим
+              gestureRef.current.up(e.pointerId);
+              if (gestureRef.current.touches === 0) gestureView0.current = null;
+              if (pendingTap.current?.id === e.pointerId) pendingTap.current = null;
+              penStroke.current = null;
+              drag.current = null;
+            }}
             onDoubleClick={onDblClick}
             onWheel={onWheel}
             onContextMenu={(e) => e.preventDefault()}

@@ -15,6 +15,10 @@ import {
 } from 'react';
 import { Ic } from './icons';
 import { ConfirmDialog, NI, SI } from './widgets';
+// ввод стилуса/пальцев на планшетах: palm rejection и жесты щипком
+import {
+  isPalmTouch, makePenTracker, notePenUp, notePointer, TAP_SLOP_PX, TwoFingerGesture, gestureView,
+} from '../input/stylus';
 import { ModeSwitcher, type WorkspaceMode } from './mode-switcher';
 import {
   LaserJobPanel, LaserLayersPanel, LaserMaterialPanel, LaserObjectsPanel, LaserPropsPanel,
@@ -84,6 +88,14 @@ export const TRIM_MODES: { id: TrimMode; name: string; key: string; hint: string
   { id: 'extend', name: 'Продлить', key: '2', hint: 'ближайший конец кривой дотягивается до границы по касательной' },
   { id: 'break', name: 'Разрезать', key: '3', hint: 'кривая делится в точке клика (замкнутый контур становится открытым)' },
 ];
+
+/**
+ * Инструменты, у которых клик мгновенно меняет документ или черновик (текст,
+ * обрезка, линия, размер, перо, вспомогательная линия). Пальцем их действие
+ * откладывается до поднятия (тап-семантика): пока не понятно, тап это или жест
+ * щипком, ничего не создаём. Стилус и мышь работают как раньше — сразу.
+ */
+const TOUCH_DEFER = new Set<LaserToolId>(['text', 'trim', 'line', 'dim', 'pen', 'aux']);
 
 const LASER_TOOLS: { id: LaserToolId; name: string; icon: string; key: string; hint: string }[] = [
   { id: 'select', name: 'Выбор', icon: 'select', key: 'V', hint: 'выделение, перенос, масштаб маркерами, Shift — добавить к выделению' },
@@ -367,6 +379,23 @@ export function LaserEditor({
   const baseRaf = useRef(0);
   const overRaf = useRef(0);
   const drag = useRef<Drag | null>(null);
+  // ---------------- стилус и пальцы (планшеты) ----------------
+  /** Palm rejection: касания ладони игнорируются, пока/после работы стилусом. */
+  const palmRef = useRef(makePenTracker());
+  /** Жест двумя пальцами: панорама центроидом + масштаб щипком. */
+  const gestureRef = useRef(new TwoFingerGesture());
+  /** Вид на момент старта жеста. */
+  const gestureView0 = useRef<LaserView | null>(null);
+  /**
+   * Отложенный тап пальцем: инструменты с мгновенным действием по клику
+   * (см. TOUCH_DEFER) выполняются по поднятию, когда понятно, что это тап,
+   * а не жест щипком — иначе первый палец жеста успевал наставить объектов.
+   */
+  const pendingTap = useRef<{
+    ev: RPointerEvent<HTMLCanvasElement>; px: number; py: number; moved: boolean; id: number;
+  } | null>(null);
+  /** Повторный вызов onPointerDown для отложенного тапа — не откладывать снова. */
+  const tapDispatch = useRef(false);
   const fitted = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -1180,10 +1209,35 @@ export function LaserEditor({
   const onPointerDown = useCallback((e: RPointerEvent<HTMLCanvasElement>) => {
     const cv = overRef.current;
     if (!cv) return;
-    cv.setPointerCapture(e.pointerId);
+    const now = performance.now();
+    notePointer(palmRef.current, e, now);
+    // ладонь на планшете: касание игнорируется целиком (palm rejection)
+    if (isPalmTouch(palmRef.current, e, now)) { e.preventDefault(); return; }
     const rect = cv.getBoundingClientRect();
     const px = e.clientX - rect.left;
     const py = e.clientY - rect.top;
+
+    const g = gestureRef.current;
+    if (e.pointerType === 'touch') {
+      try { cv.setPointerCapture(e.pointerId); } catch { /* палец уже поднят */ }
+      g.down(e.pointerId, px, py);
+      if (g.active) {
+        // жест двумя пальцами: панорама/масштаб; протяжка инструмента отменяется
+        if (!gestureView0.current) gestureView0.current = view;
+        drag.current = null;
+        pendingTap.current = null;
+        return;
+      }
+      if (g.residue) return; // остаток жеста: этот палец ничего не делает
+      // тап-семантика: мгновенные инструменты ждут поднятия пальца
+      if (!tapDispatch.current && TOUCH_DEFER.has(tool)) {
+        pendingTap.current = { ev: e, px, py, moved: false, id: e.pointerId };
+        return;
+      }
+    } else {
+      try { cv.setPointerCapture(e.pointerId); } catch { /* указатель уже поднят */ }
+    }
+
     const raw = toWorld(view, px, py);
     const p = snapWorld(raw, e.altKey);
     histStart.current = docRef.current;
@@ -1489,6 +1543,26 @@ export function LaserEditor({
     const rect = cv.getBoundingClientRect();
     const px = e.clientX - rect.left;
     const py = e.clientY - rect.top;
+
+    const now = performance.now();
+    notePointer(palmRef.current, e, now);
+    if (isPalmTouch(palmRef.current, e, now)) return;
+
+    // жест двумя пальцами: панорама/масштаб щипком
+    const g = gestureRef.current;
+    if (e.pointerType === 'touch' && g.has(e.pointerId)) {
+      const cur = g.move(e.pointerId, px, py);
+      const base = g.base;
+      const v0 = gestureView0.current;
+      if (cur && base && v0) { setView(gestureView(base, cur, v0)); return; }
+      if (g.residue) return; // остаток жеста: этот палец ничего не делает
+    }
+
+    // отложенный тап: если палец уехал — это перетаскивание, а не тап
+    const tapNow = pendingTap.current;
+    if (tapNow && e.pointerId === tapNow.id && !tapNow.moved
+      && Math.hypot(px - tapNow.px, py - tapNow.py) > TAP_SLOP_PX) tapNow.moved = true;
+
     const raw = toWorld(view, px, py);
     const p = snapWorld(raw, e.altKey);
     setMouse({ px, py, wx: p.x, wy: p.y });
@@ -1634,6 +1708,34 @@ export function LaserEditor({
     auxMode, auxParams, auxDraft, auxBase]);
 
   const onPointerUp = useCallback((e: RPointerEvent<HTMLCanvasElement>) => {
+    const now = performance.now();
+    notePointer(palmRef.current, e, now);
+    if (e.pointerType === 'pen') notePenUp(palmRef.current);
+
+    const g = gestureRef.current;
+    const tap = pendingTap.current;
+    if (e.pointerType === 'touch') {
+      const wasGesture = g.active || g.residue;
+      g.up(e.pointerId);
+      if (g.touches === 0) gestureView0.current = null;
+      if (wasGesture || g.residue) {
+        // жест или его остаток: отложенный тап отменяется
+        if (tap && tap.id === e.pointerId) pendingTap.current = null;
+        return;
+      }
+      if (tap && tap.id === e.pointerId) {
+        // тап пальцем: то же действие, что было бы по клику мышью
+        pendingTap.current = null;
+        if (!tap.moved) {
+          tapDispatch.current = true;
+          try { onPointerDown(tap.ev); } finally { tapDispatch.current = false; }
+          // перо: флаг протяжки (тянет рычаги Безье) гасим — палец рычаги не тянет
+          setDraft((d2) => (d2 && d2.t === 'pen' && d2.dragging ? { ...d2, dragging: false } : d2));
+        }
+        return;
+      }
+    } else if (isPalmTouch(palmRef.current, e, now)) return;
+
     const cv = overRef.current;
     if (cv && e.pointerId !== undefined) {
       try { cv.releasePointerCapture(e.pointerId); } catch { /* уже снято */ }
