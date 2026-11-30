@@ -180,6 +180,31 @@ def main() -> None:
     fav = resize(buf, sw, sh, 64, 64)
     (OUT_PUBLIC / "favicon.png").write_bytes(encode_png(premul_to_rgba(fav, 64, 64), 64, 64))
 
+    # ---------------- PWA: иконки для установки (Android-планшеты, Chrome) -----
+    # Обычные 192/512 — прозрачный логотип; maskable — логотип в безопасной зоне
+    # (≈62% кадра) на фирменном тёмном фоне #0f1115, чтобы Android не обрезал осу.
+    pwa = OUT_PUBLIC / "icons"
+    pwa.mkdir(parents=True, exist_ok=True)
+    bg = [15 / 255, 17 / 255, 21 / 255, 1.0]  # #0f1115 premultiplied
+    for size in (192, 512):
+        s = resize(buf, sw, sh, size, size)
+        (pwa / f"icon-{size}.png").write_bytes(encode_png(premul_to_rgba(s, size, size), size, size))
+        inner = int(size * 0.62)
+        logo = resize(buf, sw, sh, inner, inner)
+        canvas = [list(bg) for _ in range(size * size)]
+        off = (size - inner) // 2
+        for y in range(inner):
+            for x in range(inner):
+                lp = logo[y * inner + x]
+                a = lp[3]
+                canvas[(off + y) * size + off + x] = [
+                    lp[0] + bg[0] * (1 - a),
+                    lp[1] + bg[1] * (1 - a),
+                    lp[2] + bg[2] * (1 - a),
+                    1.0,
+                ]
+        (pwa / f"icon-maskable-{size}.png").write_bytes(encode_png(premul_to_rgba(canvas, size, size), size, size))
+
     # ICO: 256, 128, 64, 48, 32, 16
     frames: list[tuple[int, bytes]] = [(256, mid_png)]
     for size in (128, 64, 48, 32, 16):
@@ -203,7 +228,9 @@ def main() -> None:
 
     print("готово:")
     for p in ("build/icon.png", "build/icon-256.png", "build/icon.ico",
-              "public/logo.png", "public/favicon.png", "scripts/icon.svg"):
+              "public/logo.png", "public/favicon.png", "scripts/icon.svg",
+              "public/icons/icon-192.png", "public/icons/icon-512.png",
+              "public/icons/icon-maskable-192.png", "public/icons/icon-maskable-512.png"):
         f = ROOT / p
         print(f"  {p} ({f.stat().st_size // 1024} КБ)")
 
