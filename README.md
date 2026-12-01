@@ -53,8 +53,7 @@
 
 ## Запуск
 
-> **Android-планшеты:** скачайте **`PSBees.apk`** с
-> [релизов](https://github.com/danilka-revin/linux_pcb_app/releases/latest) —
+> **Android-планшеты:** скачайте **[`android/PSBees.apk`](android/PSBees.apk)** —
 > приложение полностью офлайн, сервер и интернет не нужны
 > (**[INSTALL_ANDROID.md](INSTALL_ANDROID.md)**). Либо откройте сайт редактора в
 > **Chrome** → меню → **«Установить приложение»** (PWA). Стилус работает с
