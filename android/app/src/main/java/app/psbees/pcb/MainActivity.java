@@ -278,7 +278,7 @@ public class MainActivity extends Activity {
       Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
       intent.addCategory(Intent.CATEGORY_OPENABLE);
       intent.setType("*/*"); // в приложении accept задан расширениями (.lay6, .json)
-      if (params != null && params.isMultipleEnabled()) {
+      if (params != null && params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
       }
       try {
@@ -292,13 +292,13 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
-      dialog(message, false, (d, w) -> result.confirm(), result::cancel);
+      dialog(message, false, (d, w) -> result.confirm(), (d) -> result.cancel());
       return true;
     }
 
     @Override
     public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
-      dialog(message, true, (d, w) -> result.confirm(), result::cancel);
+      dialog(message, true, (d, w) -> result.confirm(), (d) -> result.cancel());
       return true;
     }
 

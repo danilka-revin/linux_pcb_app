@@ -1,6 +1,8 @@
 node_modules/
 dist/
 release/
+.apk-tools/
+android/psbees.keystore
 *.local
 .env
 .DS_Store
