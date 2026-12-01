@@ -204,6 +204,26 @@ button { font: inherit; color: inherit; background: none; border: none; }
 .tool-dock .dock-btn { width: 32px; height: 30px; }
 .dock-sep { width: 20px; height: 1px; background: var(--line); margin: 3px 0; flex: none; }
 
+/* ---------- мини-корзина у холста ---------- */
+.mini-trash {
+  position: absolute; right: 10px; bottom: 10px; z-index: 6;
+  width: 38px; height: 38px;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  border: 1px solid var(--line); border-radius: 11px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .28);
+  color: var(--text-2); cursor: pointer;
+  user-select: none; -webkit-user-select: none;
+  transition: transform .12s ease, background .12s ease, color .12s ease, border-color .12s ease;
+}
+.mini-trash:hover { color: inherit; border-color: var(--danger); }
+.mini-trash.hot {
+  transform: scale(1.2);
+  background: var(--danger); border-color: var(--danger); color: #fff;
+}
+@media (pointer: coarse) { .mini-trash { width: 46px; height: 46px; } }
+
 /* кнопка «Обновить» в шапке */
 .tb-btn.upd-btn { width: auto; padding: 0 9px; gap: 5px; font-size: 11.5px; font-weight: 600; height: 26px; }
 .upd-dot {
