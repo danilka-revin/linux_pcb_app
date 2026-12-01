@@ -89,7 +89,23 @@ cp android/app/src/main/assets/bridge/android-bridge.js "$BUILD/assets/bridge/"
 "$AAPT2" compile --dir android/app/src/main/res -o "$BUILD/res.zip"
 
 VERSION_NAME=$(node -p "require('./package.json').version")
-VERSION_CODE=$(node -p "const v=require('./package.json').version.split('.').map(Number); v[0]*10000+v[1]*100+(v[2]||0)")
+# versionCode должен расти с каждой сборкой (Android не ставит обновление
+# с тем же/меньшим кодом): max(базовый код версии, прежний код + 1)
+VERSION_CODE=$(python3 - android/update.json "$VERSION_NAME" <<'EOF'
+import json, os, sys
+name = sys.argv[2]
+parts = (name or '0.0.0').split('.')
+nums = [int(''.join(c for c in p if c.isdigit()) or 0) for p in parts[:3]] + [0, 0, 0]
+base = nums[0] * 10000 + nums[1] * 100 + nums[2]
+old = 0
+if os.path.exists(sys.argv[1]):
+    try:
+        old = int(json.load(open(sys.argv[1])).get('versionCode', 0))
+    except Exception:
+        pass
+print(max(base, old + 1))
+EOF
+)
 
 # aapt2 требует package-атрибут (в Gradle его даёт namespace из build.gradle) —
 # подставляем во временную копию манифеста
@@ -174,6 +190,22 @@ mkdir -p release
 
 "$JAVA" -jar "$APKSIGNER" verify --print-certs "$ROOT/release/PSBees.apk" | head -6
 
+# Файлы автообновления (коммитятся в git вместе с APK):
+#   android/PSBees.apk    — само приложение (прямая ссылка raw/main/…)
+#   android/update.json   — манифест версии, его читает UpdateChecker на планшете
+cp "$ROOT/release/PSBees.apk" "$ROOT/android/PSBees.apk"
+python3 - "$ROOT/android/update.json" "$VERSION_NAME" "$VERSION_CODE" <<'EOF'
+import datetime, json, sys
+json.dump({
+    "versionName": sys.argv[2],
+    "versionCode": int(sys.argv[3]),
+    "apkUrl": "https://raw.githubusercontent.com/danilka-revin/linux_pcb_app/main/android/PSBees.apk",
+    "builtAt": datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+}, open(sys.argv[1], 'w'), indent=1, ensure_ascii=False)
+print('android/update.json: версия', sys.argv[2], ', versionCode', sys.argv[3])
+EOF
+
 log "Готово: release/PSBees.apk ($(du -h "$ROOT/release/PSBees.apk" | cut -f1))"
 echo "Установка на планшет: скопируйте файл и откройте его на устройстве"
 echo "(разрешите установку из неизвестных источников). Подробности — INSTALL_ANDROID.md"
+echo "Для автообновлений закоммитьте android/PSBees.apk и android/update.json."

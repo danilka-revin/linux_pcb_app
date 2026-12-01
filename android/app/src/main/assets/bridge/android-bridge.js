@@ -36,4 +36,7 @@
   // сборке) — здесь она закрывает Activity.
   window.psbees = window.psbees || {};
   window.psbees.closeApp = function () { native.closeApp(); };
+
+  // Ручная проверка обновлений (диалог автообновления PSBees).
+  window.psbees.checkUpdate = function () { native.checkUpdate(); };
 })();

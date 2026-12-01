@@ -110,6 +110,16 @@ public class MainActivity extends Activity {
         (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0);
 
     web.loadUrl(APP_URL);
+
+    // автообновление с GitHub: тихо проверяет версию и предлагает обновиться
+    UpdateChecker.start(this);
+  }
+
+  @Override
+  protected void onResume() {
+    super.onResume();
+    // после выдачи разрешения на установку — повторить установку обновления
+    UpdateChecker.onActivityResume(this);
   }
 
   @Override
@@ -381,6 +391,12 @@ public class MainActivity extends Activity {
     @android.webkit.JavascriptInterface
     public void closeApp() {
       runOnUiThread(MainActivity.this::finish);
+    }
+
+    /** Ручная проверка обновлений из приложения (window.psbees.checkUpdate). */
+    @android.webkit.JavascriptInterface
+    public void checkUpdate() {
+      UpdateChecker.checkNow(MainActivity.this);
     }
   }
 
