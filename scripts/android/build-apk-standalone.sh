@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# Сборка PSBees.apk БЕЗ Android Studio и Android SDK — одна команда.
+#
+# Для тех, кто не может поставить Android Studio: скрипт сам скачивает
+# публичные инструменты сборки (aapt2, D8, apksigner, android.jar и Java),
+# собирает веб-часть, компилирует обёртку (android/) и подписывает APK.
+# Нужны только Node.js, Python 3 и интернет.
+#
+# Запуск:
+#   bash scripts/android/build-apk-standalone.sh
+#   (или: npm run build:apk:standalone)
+#
+# Результат:
+#   release/PSBees.apk           — готовое приложение (ставится на планшет)
+#   android/psbees.keystore      — ключ подписи, создаётся один раз.
+#                                  СОХРАНИТЕ его: с одним и тем же ключом новые
+#                                  APK встают поверх старых без удаления
+#                                  (настройки и черновики не теряются).
+#
+# Инструменты кэшируются в .apk-tools/ (не в git) и скачиваются один раз:
+#   jdk4py (PyPI)                — Java: keytool, запуск jar-инструментов
+#   aaptjs3 (npm)                — aapt2: ресурсы и манифест → APK
+#   @drxiaozhi/minapk (npm)      — android.jar, D8 (Java→DEX), apksigner, ECJ
+# Компилятор Java — ECJ из пакета minapk (javac не нужен).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$ROOT"
+
+TOOLS="$ROOT/.apk-tools"
+BUILD="$TOOLS/build"
+PY="$TOOLS/py"
+MINAPK="$TOOLS/minapk"
+AAPTJS="$TOOLS/aaptjs3"
+AAPT2="$AAPTJS/bin/x64/linux/aapt2"
+ANDROID_JAR="$MINAPK/tools/android.jar"
+ECJ="$MINAPK/tools/ecj-3.45.0.jar"
+D8="$MINAPK/tools/d8.jar"
+APKSIGNER="$MINAPK/tools/apksigner.jar"
+KEYSTORE="$ROOT/android/psbees.keystore"
+KS_PASS="psbees"
+
+log() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
+
+# ---------------------------------------------------------------- инструменты
+
+mkdir -p "$TOOLS"
+
+log "Java (jdk4py, скачивается один раз)"
+if [ ! -x "$PY/jdk4py/java-runtime/bin/java" ]; then
+  pip3 install --quiet --target "$PY" jdk4py==21.0.8.2
+fi
+JAVA="$PY/jdk4py/java-runtime/bin/java"
+KEYTOOL="$PY/jdk4py/java-runtime/bin/keytool"
+"$JAVA" -version 2>&1 | head -1
+
+log "aapt2 / D8 / apksigner / android.jar (npm, скачиваются один раз)"
+fetch_pkg() { # имя пакета npm → папка с package/
+  local name="$1" dest="$2" tgz
+  [ -f "$dest/package.json" ] && return 0
+  tgz=$(cd "$TOOLS" && npm pack "$name" --silent 2>/dev/null | tail -1)
+  rm -rf "$dest"
+  mkdir -p "$dest"
+  tar xzf "$TOOLS/$tgz" -C "$dest" --strip-components=1
+}
+fetch_pkg aaptjs3 "$AAPTJS"
+fetch_pkg "@drxiaozhi/minapk" "$MINAPK"
+chmod +x "$AAPT2"
+"$AAPT2" version
+
+# ---------------------------------------------------------------- веб-часть
+
+log "Веб-часть (dist/)"
+if [ ! -d node_modules ]; then
+  npm ci --no-audit --no-fund
+fi
+npm run build:apk
+
+# ---------------------------------------------------------------- ресурсы и манифест
+
+log "Ресурсы и манифест (aapt2)"
+rm -rf "$BUILD"
+mkdir -p "$BUILD/assets/bridge" "$BUILD/sym" "$BUILD/gen"
+
+cp -r dist/. "$BUILD/assets/www/"
+rm -rf "$BUILD/assets/www/screenshots" # картинки для сайта в APK не нужны
+cp android/app/src/main/assets/bridge/android-bridge.js "$BUILD/assets/bridge/"
+
+"$AAPT2" compile --dir android/app/src/main/res -o "$BUILD/res.zip"
+
+VERSION_NAME=$(node -p "require('./package.json').version")
+VERSION_CODE=$(node -p "const v=require('./package.json').version.split('.').map(Number); v[0]*10000+v[1]*100+(v[2]||0)")
+
+# aapt2 требует package-атрибут (в Gradle его даёт namespace из build.gradle) —
+# подставляем во временную копию манифеста
+python3 - android/app/src/main/AndroidManifest.xml "$BUILD/AndroidManifest.xml" <<'EOF'
+import sys
+text = open(sys.argv[1], encoding='utf-8').read()
+text = text.replace('<manifest xmlns:android="http://schemas.android.com/apk/res/android">',
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android"\n    package="app.psbees.pcb">', 1)
+open(sys.argv[2], 'w', encoding='utf-8').write(text)
+EOF
+
+"$AAPT2" link -o "$BUILD/unsigned.apk" \
+  -I "$ANDROID_JAR" \
+  --manifest "$BUILD/AndroidManifest.xml" \
+  -R "$BUILD/res.zip" \
+  -A "$BUILD/assets" \
+  --auto-add-overlay \
+  --output-text-symbols "$BUILD/sym/R.txt" \
+  --min-sdk-version 24 --target-sdk-version 34 \
+  --version-code "$VERSION_CODE" --version-name "$VERSION_NAME"
+
+# R.java из символов aapt2 (как делает Android Gradle Plugin)
+python3 - "$BUILD/sym/R.txt" "$BUILD/gen/app/psbees/pcb/R.java" <<'EOF'
+import os, sys
+os.makedirs(os.path.dirname(sys.argv[2]), exist_ok=True)
+groups = {}
+for line in open(sys.argv[1]):
+    p = line.split()
+    if len(p) >= 4 and p[0] == 'int' and p[1] != 'styleable':
+        groups.setdefault(p[1], []).append((p[2].replace('.', '_'), p[3]))
+with open(sys.argv[2], 'w') as out:
+    out.write('// Генерируется из R.txt (aapt2 link) — не править вручную.\n')
+    out.write('package app.psbees.pcb;\n\npublic final class R {\n')
+    for kind in sorted(groups):
+        out.write('  public static final class %s {\n' % kind)
+        for name, value in sorted(groups[kind]):
+            out.write('    public static final int %s = %s;\n' % (name, value))
+        out.write('  }\n')
+    out.write('}\n')
+EOF
+
+# ---------------------------------------------------------------- компиляция Java и DEX
+
+log "Компиляция Android-обёртки (ECJ)"
+mkdir -p "$BUILD/classes" "$BUILD/dex"
+find android/app/src/main/java "$BUILD/gen" -name '*.java' > "$BUILD/sources.txt"
+"$JAVA" -jar "$ECJ" -source 1.8 -target 1.8 -nowarn \
+  -classpath "$ANDROID_JAR" \
+  -d "$BUILD/classes" \
+  @"$BUILD/sources.txt"
+
+log "DEX (D8)"
+"$JAVA" -cp "$D8" com.android.tools.r8.D8 \
+  --min-api 24 --output "$BUILD/dex" \
+  $(find "$BUILD/classes" -name '*.class')
+
+# classes.dex — добавляем в APK (aapt2 его не собирает)
+python3 - "$BUILD/unsigned.apk" "$BUILD/dex/classes.dex" <<'EOF'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], 'a', zipfile.ZIP_DEFLATED) as z:
+    z.write(sys.argv[2], 'classes.dex')
+EOF
+
+# ---------------------------------------------------------------- подпись
+
+log "Подпись APK"
+if [ ! -f "$KEYSTORE" ]; then
+  echo "создаю ключ подписи: $KEYSTORE (пароль: $KS_PASS — сохраните файл!)"
+  "$KEYTOOL" -genkeypair -v \
+    -keystore "$KEYSTORE" -alias psbees \
+    -keyalg RSA -keysize 2048 -validity 10000 \
+    -storepass "$KS_PASS" -keypass "$KS_PASS" \
+    -dname "CN=PSBees, O=PSBees, C=RU"
+fi
+
+mkdir -p release
+"$JAVA" -jar "$APKSIGNER" sign \
+  --ks "$KEYSTORE" --ks-key-alias psbees \
+  --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" \
+  --out "$ROOT/release/PSBees.apk" \
+  "$BUILD/unsigned.apk"
+
+"$JAVA" -jar "$APKSIGNER" verify --print-certs "$ROOT/release/PSBees.apk" | head -6
+
+log "Готово: release/PSBees.apk ($(du -h "$ROOT/release/PSBees.apk" | cut -f1))"
+echo "Установка на планшет: скопируйте файл и откройте его на устройстве"
+echo "(разрешите установку из неизвестных источников). Подробности — INSTALL_ANDROID.md"

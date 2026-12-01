@@ -49,8 +49,25 @@ PSBees есть в виде **обычного Android-приложения — 
 
 ## Сборка из исходников
 
-APK собирается из этого же репозитория. Нужен установленный Android Studio
-(или Android SDK с JDK 17 и Gradle 8.9).
+APK собирается из этого же репозитория двумя способами: одной командой
+(без Android Studio) или через Android Studio / Gradle.
+
+### Одной командой — без Android Studio и Android SDK
+
+Самый простой способ: нужны только Node.js, Python 3 и интернет. Скрипт сам
+скачивает инструменты сборки (Java, aapt2, D8, apksigner, android.jar),
+собирает редактор и подписывает APK:
+
+```bash
+git clone https://github.com/danilka-revin/linux_pcb_app.git
+cd linux_pcb_app
+npm run build:apk:standalone
+```
+
+Готовый файл: `release/PSBees.apk`. Рядом в `android/psbees.keystore`
+создаётся ключ подписи — **сохраните его**: с одним ключом новые APK встают
+поверх старых без удаления (настройки и черновики не теряются). Инструменты
+кэшируются в `.apk-tools/`, повторные сборки идут без скачиваний.
 
 ### Через Android Studio
 
