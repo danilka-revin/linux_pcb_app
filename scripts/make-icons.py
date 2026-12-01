@@ -9,6 +9,7 @@
   public/logo.png       исходный логотип — шапка и диалог «О программе»
   public/favicon.png    64×64 — вкладка браузера
   scripts/icon.svg      SVG с вложенным PNG — .desktop / notify-send на Linux
+  android/…/mipmap-*/   ic_launcher.png — иконка запуска APK (48…192)
 
 Только стандартная библиотека Python (честный PNG-кодек), поэтому скрипт
 работает на любом Ubuntu без Pillow. Запуск: python3 scripts/make-icons.py
@@ -204,6 +205,15 @@ def main() -> None:
                     1.0,
                 ]
         (pwa / f"icon-maskable-{size}.png").write_bytes(encode_png(premul_to_rgba(canvas, size, size), size, size))
+
+    # ---------------- Android: иконка запуска APK (mipmap, все плотности) ----
+    # Та же оса, что и в PWA; кладётся в android/…/res/mipmap-*/ic_launcher.png
+    for dpi, size in (("mdpi", 48), ("hdpi", 72), ("xhdpi", 96),
+                      ("xxhdpi", 144), ("xxxhdpi", 192)):
+        out = ROOT / "android" / "app" / "src" / "main" / "res" / f"mipmap-{dpi}"
+        out.mkdir(parents=True, exist_ok=True)
+        s = resize(buf, sw, sh, size, size)
+        (out / "ic_launcher.png").write_bytes(encode_png(premul_to_rgba(s, size, size), size, size))
 
     # ICO: 256, 128, 64, 48, 32, 16
     frames: list[tuple[int, bytes]] = [(256, mid_png)]

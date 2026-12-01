@@ -1,0 +1,81 @@
+// Android-приложение PSBees: WebView-обёртка вокруг веб-редактора (dist/).
+// Вся логика офлайн — редактор целиком лежит в assets/www внутри APK.
+plugins {
+  id 'com.android.application'
+}
+
+// Версия приложения берётся из package.json (как у Windows-сборки).
+def pkg = new groovy.json.JsonSlurper().parseText(file('../../package.json').text)
+def verParts = (pkg.version ?: '0.0.0').tokenize('.')
+def verCode = (verParts[0].isInteger() ? verParts[0].toInteger() : 0) * 10000 +
+              (verParts.size() > 1 && verParts[1].isInteger() ? verParts[1].toInteger() : 0) * 100 +
+              (verParts.size() > 2 && verParts[2].isInteger() ? verParts[2].replaceAll(/\D.*/, '').toInteger() : 0)
+
+// Постоянный ключ подписи — через -PpsbeesKeystore=… или переменные окружения
+// (см. INSTALL_ANDROID.md). Без ключа APK подписывается отладочным ключом:
+// установить можно, но обновлять поверх нельзя.
+def ksPath = project.findProperty('psbeesKeystore') ?: System.getenv('PSBEES_KEYSTORE_FILE')
+def ksPass = project.findProperty('psbeesKeystorePassword') ?: System.getenv('PSBEES_KEYSTORE_PASSWORD')
+def ksAlias = project.findProperty('psbeesKeyAlias') ?: System.getenv('PSBEES_KEY_ALIAS')
+def ksKeyPass = project.findProperty('psbeesKeyPassword') ?: System.getenv('PSBEES_KEY_PASSWORD')
+
+android {
+  namespace 'app.psbees.pcb'
+  compileSdk 34
+
+  defaultConfig {
+    applicationId 'app.psbees.pcb'
+    minSdk 24
+    targetSdk 34
+    versionCode verCode
+    versionName pkg.version
+  }
+
+  signingConfigs {
+    release {
+      if (ksPath) {
+        storeFile file(ksPath)
+        storePassword ksPass
+        keyAlias ksAlias
+        keyPassword ksKeyPass
+      }
+    }
+  }
+
+  buildTypes {
+    release {
+      minifyEnabled false
+      signingConfig ksPath ? signingConfigs.release : signingConfigs.debug
+    }
+  }
+
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+
+  applicationVariants.all { variant ->
+    variant.outputs.all { output ->
+      // Стабильное имя — прямая ссылка releases/latest/download/PSBees.apk
+      output.outputFileName = 'PSBees.apk'
+    }
+  }
+}
+
+dependencies {
+  // Зависимостей нет: только платформенный WebView.
+}
+
+// Веб-сборка (dist/) кладётся в assets/www перед компиляцией APK.
+tasks.register('copyWebAssets', Copy) {
+  from('../../dist') {
+    exclude 'screenshots/**' // картинки для сайта в APK не нужны
+  }
+  into 'src/main/assets/www'
+  doFirst {
+    if (!file('../../dist/index.html').exists()) {
+      throw new GradleException('Нет dist/index.html — сначала соберите веб-часть: npm run build:apk')
+    }
+  }
+}
+preBuild.dependsOn 'copyWebAssets'

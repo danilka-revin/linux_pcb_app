@@ -1,0 +1,10 @@
+# Продукты сборки Android Studio / Gradle
+build/
+.gradle/
+local.properties
+.cxx/
+*.iml
+.idea/
+
+# Веб-сборка (dist/) копируется сюда при компиляции APK — задача copyWebAssets
+app/src/main/assets/www/
