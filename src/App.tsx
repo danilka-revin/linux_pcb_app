@@ -463,6 +463,8 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
   const [cloudMessage, setCloudMessage] = useState('');
   const [cloudParticipants, setCloudParticipants] = useState<ProjectParticipant[]>([]);
   const [sel, setSel] = useState<Set<string>>(new Set());
+  // мини-корзина у холста: подсвечивается, пока объект тащат на неё
+  const [trashHot, setTrashHot] = useState(false);
   const [tool, setToolRaw] = useState<ToolId2>('select');
   // Выбранный узел одиночной дорожки/полигона в инструменте «Выбор».
   const [editNode, setEditNode] = useState<number | null>(null);
@@ -728,6 +730,7 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
   const findHit: FindHit | null = findOpen ? findHits[findActive] ?? null : null;
   const drcRef = useRef<HTMLCanvasElement>(null);
   const overRef = useRef<HTMLCanvasElement>(null);
+  const trashRef = useRef<HTMLDivElement>(null);
   const baseRaf = useRef(0);
   const overRaf = useRef(0);
   // обработка pointermove не чаще кадра (rAF): мышь шлёт события до 125+ Гц
@@ -2046,6 +2049,17 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
     return { px: e.clientX - r.left, py: e.clientY - r.top };
   };
 
+  /** Попадает ли указатель в мини-корзину (с запасом — палец неточен). */
+  const overTrash = (clientX: number, clientY: number) => {
+    const el = trashRef.current;
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    // не отрисована (скрытый интерфейс, заглушки в тестах) — не считать зону под ней корзиной
+    if (r.width <= 0 || r.height <= 0) return false;
+    const pad = 20;
+    return clientX >= r.left - pad && clientX <= r.right + pad && clientY >= r.top - pad && clientY <= r.bottom + pad;
+  };
+
   const zoomAt = useCallback((px: number, py: number, factor: number) => {
     setView((v) => {
       // диапазон шире, чем у fit() (0.2…120): иначе после «показать всю плату»
@@ -2932,6 +2946,11 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
     const sp = terminal ? { x: terminal.x, y: terminal.y } : snapPt(w, e.altKey);
     moveData.current = { px, py, wx: sp.x, wy: sp.y, rx: w.x, ry: w.y, alt: e.altKey, sh: e.shiftKey };
     const d = drag.current;
+    // мини-корзина: подсвечиваем, пока объект тащат прямо на неё
+    if (d && (d.mode === 'move' || d.mode === 'comment') && d.moved) {
+      const hot = overTrash(e.clientX, e.clientY);
+      setTrashHot((h) => (h === hot ? h : hot));
+    }
     // рамку выделения обновляем синхронно — её читает onPointerUp
     if (d && d.mode === 'marquee') d.curWorld = w;
     if (!moveRaf.current) moveRaf.current = requestAnimationFrame(flushMove);
@@ -2981,6 +3000,21 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
     const d = drag.current;
     drag.current = null;
     if (!d) return;
+    // бросок в мини-корзину: объекты удаляются вместо перемещения
+    // (жест явный — вопрос «удалить?» не нужен, действие отменяется Ctrl+Z)
+    if (trashHot) setTrashHot(false);
+    if ((d.mode === 'move' || d.mode === 'comment') && d.moved && overTrash(e.clientX, e.clientY)) {
+      setDragTick((t) => t + 1);
+      if (d.mode === 'move') {
+        doDeleteSel();
+      } else {
+        const next = M.cloneDoc(doc);
+        next.comments = (next.comments ?? []).filter((c) => c.id !== d.commentId);
+        commit(next, 'Удалён комментарий');
+        setActiveCommentId(null);
+      }
+      return;
+    }
     if (d.mode === 'move' && d.moved) {
       // финальный коммит — только один раз, а не каждый кадр
       const nd = M.cloneDoc(d.doc0);
@@ -5033,6 +5067,7 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
               if (pendingTap.current?.id === e.pointerId) pendingTap.current = null;
               penStroke.current = null;
               drag.current = null;
+              setTrashHot(false);
             }}
             onDoubleClick={onDblClick}
             onWheel={onWheel}
@@ -5048,6 +5083,18 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
             onQuery={(q) => { setFindQuery(q); setFindActive(0); }}
             onActive={setFindActive} onPick={pickFind} onClose={() => setFindOpen(false)} />}
           {showDock && toolDock}
+          {/* мини-корзина: перетащите сюда объект — он удалится (на планшете — вместо Del) */}
+          <div
+            ref={trashRef}
+            className={`mini-trash${trashHot ? ' hot' : ''}`}
+            role="button"
+            aria-label="Корзина"
+            title="Корзина: перетащите сюда объект, чтобы удалить. Тап по корзине с выделением тоже удалит."
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => { if (sel.size) deleteSel(); }}
+          >
+            <Ic n="trash" size={18} />
+          </div>
           <input
             ref={fileRef} type="file" accept=".json,.lay6,application/json"
             style={{ display: 'none' }}
