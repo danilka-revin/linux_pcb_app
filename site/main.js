@@ -213,9 +213,10 @@
       if (asset) {
         el.href = asset.browser_download_url;
         el.setAttribute('download', asset.name);
-      } else {
+      } else if (sel !== '#dlApk') {
         el.href = `https://github.com/${REPO}/releases/tag/${rel.tag_name || 'latest'}`;
       }
+      // #dlApk без ассета в релизе оставляем на прямую ссылку в репозиторий
     });
 
     if (liveNote) {

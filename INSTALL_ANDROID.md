@@ -6,8 +6,9 @@ PSBees есть в виде **обычного Android-приложения — 
 
 ## Установка на планшет
 
-1. Скачайте **`PSBees.apk`** с [страницы релизов](https://github.com/danilka-revin/linux_pcb_app/releases/latest):
-   прямая ссылка — <https://github.com/danilka-revin/linux_pcb_app/releases/latest/download/PSBees.apk>.
+1. Скачайте **`PSBees.apk`** прямо из репозитория (файл `android/PSBees.apk`,
+   обновляется вместе с кодом): прямая ссылка —
+   <https://github.com/danilka-revin/linux_pcb_app/raw/main/android/PSBees.apk>.
 2. Откройте скачанный файл (из «Загрузок» или уведомления).
 3. Android спросит разрешение на установку из этого источника — разрешите
    («Настройки» → «Безопасность» → «Неизвестные источники», точное меню зависит
