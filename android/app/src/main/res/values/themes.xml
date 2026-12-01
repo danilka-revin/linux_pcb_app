@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Тёмная тема под фирменный стиль PSBees: без белой вспышки при запуске. -->
+<resources>
+  <style name="Theme.PSBees" parent="@android:style/Theme.Material.NoActionBar">
+    <item name="android:windowBackground">#0f1115</item>
+    <item name="android:statusBarColor">#0f1115</item>
+    <item name="android:navigationBarColor">#0f1115</item>
+  </style>
+</resources>

@@ -1,0 +1,90 @@
+# Сборка Android-приложения PSBees.apk (WebView-обёртка офлайн-редактора).
+# Чтобы GitHub Actions подхватил этот файл, скопируйте его в
+#   .github/workflows/android.yml
+# Артефакт: PSBees.apk (стабильное имя — прямая ссылка
+#   releases/latest/download/PSBees.apk).
+#
+# Подпись: без секретов APK подписывается одноразовым ключом (ставить можно,
+# обновлять поверх — нельзя). Чтобы подпись была постоянной, создайте ключ
+# (см. INSTALL_ANDROID.md) и добавьте секреты репозитория:
+#   PSBEES_KEYSTORE_B64      — base64 от keystore-файла
+#   PSBEES_KEYSTORE_PASSWORD — пароль хранилища
+#   PSBEES_KEY_ALIAS         — имя ключа
+#   PSBEES_KEY_PASSWORD      — пароль ключа
+name: Сборка Android
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Версия пакета из тега релиза
+        if: startsWith(github.ref, 'refs/tags/v1.')
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: node scripts/set-package-version.mjs "$RELEASE_TAG"
+
+      - name: Зависимости
+        run: npm ci --no-audit --no-fund
+
+      - name: Веб-сборка для APK
+        run: npm run build:apk
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Подпись постоянным ключом (если настроена)
+        env:
+          PSBEES_KEYSTORE_B64: ${{ secrets.PSBEES_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$PSBEES_KEYSTORE_B64" ]; then
+            printf '%s' "$PSBEES_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/psbees.keystore"
+            echo "PSBEES_KEYSTORE_FILE=$RUNNER_TEMP/psbees.keystore" >> "$GITHUB_ENV"
+          else
+            echo "::notice::Секрет PSBEES_KEYSTORE_B64 не задан — APK подпишется одноразовым ключом (обновлять поверх нельзя, только удалить и установить заново)."
+          fi
+
+      - name: Сборка APK
+        working-directory: android
+        env:
+          PSBEES_KEYSTORE_PASSWORD: ${{ secrets.PSBEES_KEYSTORE_PASSWORD }}
+          PSBEES_KEY_ALIAS: ${{ secrets.PSBEES_KEY_ALIAS }}
+          PSBEES_KEY_PASSWORD: ${{ secrets.PSBEES_KEY_PASSWORD }}
+        run: gradle assembleRelease
+
+      - name: Загрузить артефакты
+        uses: actions/upload-artifact@v4
+        with:
+          name: psbees-android
+          path: android/app/build/outputs/apk/release/PSBees.apk
+          if-no-files-found: error
+
+      - name: Релиз по тегу
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: android/app/build/outputs/apk/release/PSBees.apk
+          # Релиз и русские заметки уже созданы scripts/make-release.mjs;
+          # здесь к нему только добавляется PSBees.apk.

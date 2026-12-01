@@ -194,15 +194,18 @@
     const assets = rel.assets || [];
     const find = (kind) => assets.find((a) => {
       const n = (a.name || '').toLowerCase();
+      if (kind === 'apk') return n.endsWith('.apk');
       return n.endsWith('.exe') && (kind === 'setup' ? n.includes('setup') : n.includes('portable'));
     });
     const setup = find('setup');
     const portable = find('portable');
+    const apk = find('apk');
 
     const map = [
       ['#heroDownload', setup || portable],
       ['#dlSetup', setup],
       ['#dlPortable', portable],
+      ['#dlApk', apk],
     ];
     map.forEach(([sel, asset]) => {
       const el = $(sel);
