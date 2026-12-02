@@ -4,6 +4,8 @@
 
   <!-- Не обязателен для офлайн-работы: нужен только онлайн-каталогу и облаку -->
   <uses-permission android:name="android.permission.INTERNET" />
+  <!-- Проверка сети перед автообновлением (без него проверка падала с SecurityException) -->
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <!-- Сохранение файлов в «Загрузки» на Android 7–8 (на 10+ не требуется) -->
   <uses-permission
       android:name="android.permission.WRITE_EXTERNAL_STORAGE"

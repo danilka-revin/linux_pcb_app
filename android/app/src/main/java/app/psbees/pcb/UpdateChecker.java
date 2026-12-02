@@ -297,10 +297,16 @@ public final class UpdateChecker {
   }
 
   private static boolean hasNetwork(Context context) {
-    ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
-    if (cm == null) return false;
-    NetworkCapabilities caps = cm.getNetworkCapabilities(cm.getActiveNetwork());
-    return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+    // Optimistic: даже если сервис недоступен или разрешения нет — не блокируем
+    // проверку, реальную ошибку покажет сам запрос (с текстом, а не молча).
+    try {
+      ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+      if (cm == null) return true;
+      NetworkCapabilities caps = cm.getNetworkCapabilities(cm.getActiveNetwork());
+      return caps == null || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+    } catch (Exception e) {
+      return true;
+    }
   }
 
   private static void toast(Handler ui, Context context, String message) {

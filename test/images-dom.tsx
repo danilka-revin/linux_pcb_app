@@ -217,6 +217,19 @@ await calib();
   assert.equal(d.images!.length, 0, `Del удалил картинку: ${d.images!.length}`);
 }
 
-console.log('IMAGES DOM OK: фильтрация, выбор, приоритет объектов, перетаскивание, маркер, +25%, прозрачность, удаление');
+// --- сворачивание правой панели свойств -----------------------------------
+{
+  const collapse = q('.side-collapse');
+  assert.ok(collapse, 'язычок сворачивания на панели');
+  await act(async () => { collapse!.dispatchEvent(new win.MouseEvent('click', { bubbles: true })); await frame(); });
+  assert.ok(!q('.side.right'), 'панель свёрнута');
+  const expand = q('.side-expand');
+  assert.ok(expand, 'язычок возврата появился');
+  await act(async () => { expand!.dispatchEvent(new win.MouseEvent('click', { bubbles: true })); await frame(); });
+  assert.ok(q('.side.right'), 'панель развёрнута');
+  assert.ok(q('.side-collapse'), 'язычок сворачивания вернулся');
+}
+
+console.log('IMAGES DOM OK: фильтрация, выбор, приоритет объектов, перетаскивание, маркер, +25%, прозрачность, удаление, сворачивание панели');
 // порт jsdom/React не даёт процессу завершиться самому — выходим явно
 process.exit(0);
