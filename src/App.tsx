@@ -643,6 +643,10 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
     setUiConf(c);
     saveUi(c);
   }, []);
+  // свернуть/развернуть правую панель свойств (кнопки-«язычки» у её края)
+  const toggleRight = useCallback((show: boolean) => {
+    persistUi({ ...uiConf, sides: normalizeSides({ ...uiConf.sides, showRight: show }) });
+  }, [persistUi, uiConf]);
   // версия продукта и SHA сборки (сервер отдаёт /version из dist/version.json)
   const [appVer, setAppVer] = useState<string | null>(null);
   const [productVersion, setProductVersion] = useState<string | null>(null);
@@ -4964,6 +4968,13 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
 
   const rightColumn = useMemo(() => (
     <div className="side right" style={{ width: clampW(sidesConf.rightW) }}>
+      <button
+        type="button"
+        className="side-collapse"
+        title="Свернуть панель свойств"
+        aria-label="Свернуть панель свойств"
+        onClick={() => toggleRight(false)}
+      >›</button>
       <div className="pane-full">
         {tool === 'route' && <>
           <div className="props route-modes">
@@ -5042,7 +5053,7 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
     </div>
   ), [
     sidesConf, tool, routeMode, activeNet, doc, netGeometry, routeMsg, routeA, defs, activeCu,
-    selEnts, place, placeRot, placeSide, view.s, changeNets, routeAll, patchEnt, rotateSel,
+    selEnts, place, placeRot, placeSide, view.s, changeNets, routeAll, patchEnt, rotateSel, toggleRight,
     mirrorSel, duplicateSel, deleteSel, setDocSize, setBoardLayers, setDefs, saveSelFromProps,
     selGroup, canGroupSel, groupSel, ungroupSel, renameGroupCb,
     editEnt, editNode, trackMsg, patchEditNode, deleteEditNode, branchFromSelectedNode, boardClearance, commit, size,
@@ -5254,6 +5265,16 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
             onQuery={(q) => { setFindQuery(q); setFindActive(0); }}
             onActive={setFindActive} onPick={pickFind} onClose={() => setFindOpen(false)} />}
           {showDock && toolDock}
+          {/* правая панель свойств свёрнута — язычок, чтобы вернуть её */}
+          {!sidesConf.showRight && (
+            <button
+              type="button"
+              className="side-expand"
+              title="Показать панель свойств"
+              aria-label="Показать панель свойств"
+              onClick={() => toggleRight(true)}
+            >‹</button>
+          )}
           {/* мини-корзина: перетащите сюда объект — он удалится (на планшете — вместо Del) */}
           <div
             ref={trashRef}
