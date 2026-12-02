@@ -10,6 +10,10 @@ import * as M from './pcb/model';
 import { expandComp, expandDoc, libElsToEnts } from './pcb/expand';
 import { lockedByLayer } from './pcb/locking';
 import { drawBoardComment, hitBoardComment, normalizeBoardComments } from './pcb/board-comments';
+import {
+  compressImageFile, drawBoardImage, getImageBitmap, hitBoardImage, hitImageResizeHandle,
+  normalizeBoardImages, IMAGE_DEFAULT_OP,
+} from './pcb/board-images';
 import { bboxOf as libBBox } from './pcb/footprint';
 import { lay6ToDoc, docToLay6, hasLay6Magic, lmkToEnts } from './pcb/lay6';
 import {
@@ -253,7 +257,9 @@ type Drag =
   | { mode: 'move'; startWorld: M.Pt; doc0: M.Doc; moved: boolean; dx: number; dy: number; guides?: AlignGuide[]; statics?: M.Pt[] }
   | { mode: 'marquee'; startWorld: M.Pt; curWorld: M.Pt }
   | { mode: 'node'; entId: string; idx: number; doc0: M.Doc; moved: boolean; startWorld: M.Pt; preview?: M.Pt; cache?: M.Entity }
-  | { mode: 'comment'; commentId: string; moved: boolean; startWorld: M.Pt; origin: M.Pt; preview: M.Pt };
+  | { mode: 'comment'; commentId: string; moved: boolean; startWorld: M.Pt; origin: M.Pt; preview: M.Pt }
+  | { mode: 'imgmove'; imgId: string; moved: boolean; startWorld: M.Pt; origin: M.Pt; preview: M.Pt }
+  | { mode: 'imgresize'; imgId: string; moved: boolean; startWorld: M.Pt; originW: number; originH: number; previewW: number; previewH: number };
 
 /**
  * Мини-событие нажатия: React-событие приводится к этому виду, чтобы можно было
@@ -426,6 +432,7 @@ function loadDoc(userId?: string, restore = true): M.Doc {
       if (d && Array.isArray(d.entities) && typeof d.w === 'number') {
         const nd = d as M.Doc;
         nd.comments = normalizeBoardComments(nd.comments);
+        nd.images = normalizeBoardImages(nd.images);
         if (nd.groups?.length) nd.groups = pruneGroups(nd.groups, new Set(nd.entities.map((e) => e.id)));
         return nd;
       }
@@ -491,6 +498,11 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
   const [lockedEnts, setLockedEnts] = useState<Set<string>>(new Set());
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
   const [commentEdit, setCommentEdit] = useState<CommentDraft | null>(null);
+  // картинка-подложка (схема): выбранная картинка и тик перерисовки после загрузки битмапа
+  const [activeImageId, setActiveImageId] = useState<string | null>(null);
+  const [imgTick, setImgTick] = useState(0);
+  // живой предпросмотр прозрачности ползунком; в историю — один раз при отпускании
+  const [imgOpPreview, setImgOpPreview] = useState<number | null>(null);
   /** сколько раз открывали поиск по объектам (перевести фокус в строку) */
   const [objFocus, setObjFocus] = useState(0);
   const [activeCu, setActiveCu] = useState<'k1' | 'k2'>('k1');
@@ -740,6 +752,7 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
   } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const libFileRef = useRef<HTMLInputElement>(null);
+  const imgFileRef = useRef<HTMLInputElement>(null);
   const genInputRef = useRef<HTMLDivElement>(null);
   const fitted = useRef(false);
   const selRef = useRef(sel);
@@ -947,6 +960,7 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
       if (!alive || generation !== restoreGeneration.current || activeCloudRef.current) return;
       const incoming = M.cloneDoc(project.document);
       incoming.comments = normalizeBoardComments(incoming.comments);
+      incoming.images = normalizeBoardImages(incoming.images);
       let hasDraft = false;
       try { hasDraft = !!sessionStorage.getItem(draftKey(userId)); } catch { /* ignore */ }
       const matches = !hasDraft || JSON.stringify(docRef.current) === JSON.stringify(incoming);
@@ -1285,8 +1299,9 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
     if (probe) { setProbe(null); return; }
     if (thermal) { setThermal(null); return; }
     if (sel.size) { setSel(new Set()); }
+    if (activeImageId) { setActiveImageId(null); }
     setTrackMsg({ msg: '', ok: null });
-  }, [draft, commitTrack, commitPoly, pasteTpl, place, probe, thermal, sel.size, routeA, activeNet, routeMode, tool, editNode]);
+  }, [draft, commitTrack, commitPoly, pasteTpl, place, probe, thermal, sel.size, routeA, activeNet, routeMode, tool, editNode, activeImageId]);
 
   const setTool = useCallback((t: ToolId2) => {
     if (t !== tool) { finishOrCancel(); setToolRaw(t); }
@@ -1587,6 +1602,7 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
     if (currentProject?.id === serverProject.id && serverProject.version < currentProject.version) return true;
     const incoming = M.cloneDoc(serverProject.document);
     incoming.comments = normalizeBoardComments(incoming.comments);
+    incoming.images = normalizeBoardImages(incoming.images);
     const baseline = localBase ?? syncedCloudDoc.current;
     const local = docRef.current;
     let merged = incoming;
@@ -1741,6 +1757,7 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
     if (!prepareReplace()) return false;
     const incoming = M.cloneDoc(latest.document);
     incoming.comments = normalizeBoardComments(incoming.comments);
+    incoming.images = normalizeBoardImages(incoming.images);
     resetHistory(incoming, 'Проект загружен из облака');
     setDoc(incoming); syncedCloudDoc.current = incoming;
     setActiveCloud(latest); activeCloudRef.current = latest;
@@ -1825,6 +1842,7 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
           throw new Error('формат');
         const nd = d as M.Doc;
         nd.comments = normalizeBoardComments(nd.comments);
+        nd.images = normalizeBoardImages(nd.images);
         nd.entities.forEach((e) => { if (!e.id) e.id = M.uid(); });
         // группы из чужого файла могут ссылаться на отсутствующие элементы
         if (nd.groups?.length) nd.groups = pruneGroups(nd.groups, new Set(nd.entities.map((e) => e.id)));
@@ -1840,7 +1858,7 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
   }, [commit, fit, cloudUser, prepareReplace, resetBoardViewFlags]);
 
   const exportLay6 = useCallback(() => {
-    if (doc.comments?.length && !window.confirm('Формат Sprint-Layout .lay6 не хранит комментарии ревью. Для сохранения заметок оставьте копию проекта .laypcb.json. Продолжить экспорт?')) return;
+    if ((doc.comments?.length || doc.images?.length) && !window.confirm('Формат Sprint-Layout .lay6 не хранит комментарии ревью и картинки-подложки. Для их сохранения оставьте копию проекта .laypcb.json. Продолжить экспорт?')) return;
     const base = (doc.name || 'board').replace(/[^\wа-яА-ЯёЁ-]+/g, '_');
     download(`${base}.lay6`, new Blob([docToLay6(doc, expandDoc(doc.entities)).slice().buffer], { type: 'application/octet-stream' }));
   }, [doc]);
@@ -2393,6 +2411,49 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
     return hitBoardComment(ctx, view, doc.comments ?? [], px, py, size.w, size.h);
   }, [doc.comments, view, size]);
 
+  // ---------------- картинки-подложки (схема подключений на рабочем поле) ----------------
+
+  const imageAt = useCallback((px: number, py: number): M.BoardImage | null =>
+    hitBoardImage(view, doc.images ?? [], px, py), [doc.images, view]);
+
+  const deleteImageById = useCallback((id: string) => {
+    const next = M.cloneDoc(doc);
+    next.images = (next.images ?? []).filter((img) => img.id !== id);
+    commit(next, 'Удалена картинка-подложка');
+    setActiveImageId(null);
+  }, [doc, commit]);
+
+  const setImageOp = useCallback((id: string, op: number) => {
+    const next = M.cloneDoc(doc);
+    next.images = (next.images ?? []).map((im) => (im.id === id ? { ...im, op } : im));
+    commit(next, 'Прозрачность картинки');
+    setImgOpPreview(null);
+  }, [doc, commit]);
+
+  const scaleImage = useCallback((id: string, k: number) => {
+    const next = M.cloneDoc(doc);
+    next.images = (next.images ?? []).map((im) => (im.id === id
+      ? { ...im, w: Math.max(2, im.w * k), h: Math.max(2, im.h * k) }
+      : im));
+    commit(next, 'Масштаб картинки-подложки');
+  }, [doc, commit]);
+
+  /** Вставка ужатой картинки в центр вида, ширина ~55% экрана. */
+  const addImageFromDataUrl = useCallback((src: string, pxW: number, pxH: number, name: string) => {
+    const wMm = Math.max(5, (size.w * 0.55) / view.s);
+    const hMm = Math.max(2, (wMm * pxH) / Math.max(1, pxW));
+    const c = toWorld(view, size.w / 2, size.h / 2);
+    const img: M.BoardImage = {
+      id: M.uid(), x: c.x - wMm / 2, y: c.y - hMm / 2, w: wMm, h: hMm,
+      src, op: IMAGE_DEFAULT_OP, name,
+    };
+    const next = M.cloneDoc(doc);
+    next.images = [...(next.images ?? []), img];
+    commit(next, 'Добавлена картинка-подложка');
+    setActiveImageId(img.id);
+    setSel(new Set());
+  }, [doc, commit, size, view]);
+
   // Автопочинка из диалога DRC: переложить дорожку в обход — одним шагом истории.
   const repairDrcViolation = useCallback((v: { x: number; y: number; layer?: string; entities?: string[] }, rule: number) => {
     const layer = v.layer === 'K1' ? 'k1' : v.layer === 'K2' ? 'k2' : undefined;
@@ -2429,6 +2490,7 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
   const restoreVersion = useCallback((snap: M.Doc) => {
     const next = M.cloneDoc(snap);
     next.comments = normalizeBoardComments(next.comments);
+    next.images = normalizeBoardImages(next.images);
     commit(next, 'Восстановлена версия проекта');
     setSel(new Set()); setDraft(null); setRouteA(null);
     setDialog(null);
@@ -2636,6 +2698,31 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
       return;
     }
 
+    // Картинка-подложка: маркер масштабирования (угол выбранной) имеет приоритет,
+    // даже если курсор уже вне рамки картинки.
+    const imgAct = (doc.images ?? []).find((im) => im.id === activeImageId) ?? null;
+    if (tool === 'select' && hitImageResizeHandle(view, imgAct, px, py) && imgAct) {
+      setSel(new Set());
+      setEditNode(null);
+      drag.current = {
+        mode: 'imgresize', imgId: imgAct.id, moved: false, startWorld: w,
+        originW: imgAct.w, originH: imgAct.h, previewW: imgAct.w, previewH: imgAct.h,
+      };
+      return;
+    }
+    const img = imageAt(px, py);
+    const nodeHot = editEnt && !e.shiftKey && findNode(editEnt, w) != null;
+    if (tool === 'select' && img && !hitAt(w) && !nodeHot) {
+      setSel(new Set());
+      setEditNode(null);
+      setActiveImageId(img.id);
+      drag.current = {
+        mode: 'imgmove', imgId: img.id, moved: false, startWorld: w,
+        origin: { x: img.x, y: img.y }, preview: { x: img.x, y: img.y },
+      };
+      return;
+    }
+
     switch (tool) {
       case 'select': {
         // Узел одиночной дорожки/полигона выбирается и тянется прямо здесь.
@@ -2673,10 +2760,11 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
             ns = sel.has(hitId) ? new Set(sel) : new Set(members);
           }
           setSel(ns);
+          setActiveImageId(null);
           if (ns.has(hitId))
             drag.current = { mode: 'move', startWorld: w, doc0: M.cloneDoc(doc), moved: false, dx: 0, dy: 0 };
         } else {
-          if (!e.shiftKey) setSel(new Set());
+          if (!e.shiftKey) { setSel(new Set()); setActiveImageId(null); }
           drag.current = { mode: 'marquee', startWorld: w, curWorld: w };
         }
         break;
@@ -2901,6 +2989,33 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
       d.moved = true;
       d.preview = snapPt({ x: d.origin.x + dx, y: d.origin.y + dy }, m.alt);
       if (first) setDragTick(t => t + 1);
+    } else if (d.mode === 'imgmove') {
+      const dx = m.rx - d.startWorld.x, dy = m.ry - d.startWorld.y;
+      if (!d.moved && Math.hypot(dx, dy) * view.s < 4) return;
+      const first = !d.moved;
+      d.moved = true;
+      d.preview = snapPt({ x: d.origin.x + dx, y: d.origin.y + dy }, m.alt);
+      if (first) setDragTick(t => t + 1);
+    } else if (d.mode === 'imgresize') {
+      const mdx = m.rx - d.startWorld.x, mdy = m.ry - d.startWorld.y;
+      if (!d.moved && Math.hypot(mdx, mdy) * view.s < 4) return;
+      // масштаб от противоположного угла, пропорции сохраняются; Alt — свободно
+      let nw: number, nh: number;
+      if (m.alt) {
+        nw = Math.max(2, M.snap(m.rx - d.startWorld.x + d.originW, defs.grid));
+        nh = Math.max(2, M.snap(m.ry - d.startWorld.y + d.originH, defs.grid));
+      } else {
+        const k = Math.max(0.05,
+          Math.abs(mdx) >= Math.abs(mdy)
+            ? (d.originW + mdx) / Math.max(0.01, d.originW)
+            : (d.originH + mdy) / Math.max(0.01, d.originH));
+        nw = Math.max(2, M.snap(d.originW * k, defs.grid));
+        nh = Math.max(2, M.snap(d.originH * k, defs.grid));
+      }
+      const first = !d.moved;
+      d.moved = true;
+      d.previewW = nw; d.previewH = nh;
+      if (first) setDragTick(t => t + 1);
     }
   }, [view.s, defs.grid, snapPt]);
 
@@ -2947,7 +3062,7 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
     moveData.current = { px, py, wx: sp.x, wy: sp.y, rx: w.x, ry: w.y, alt: e.altKey, sh: e.shiftKey };
     const d = drag.current;
     // мини-корзина: подсвечиваем, пока объект тащат прямо на неё
-    if (d && (d.mode === 'move' || d.mode === 'comment') && d.moved) {
+    if (d && (d.mode === 'move' || d.mode === 'comment' || d.mode === 'imgmove') && d.moved) {
       const hot = overTrash(e.clientX, e.clientY);
       setTrashHot((h) => (h === hot ? h : hot));
     }
@@ -3003,10 +3118,12 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
     // бросок в мини-корзину: объекты удаляются вместо перемещения
     // (жест явный — вопрос «удалить?» не нужен, действие отменяется Ctrl+Z)
     if (trashHot) setTrashHot(false);
-    if ((d.mode === 'move' || d.mode === 'comment') && d.moved && overTrash(e.clientX, e.clientY)) {
+    if ((d.mode === 'move' || d.mode === 'comment' || d.mode === 'imgmove') && d.moved && overTrash(e.clientX, e.clientY)) {
       setDragTick((t) => t + 1);
       if (d.mode === 'move') {
         doDeleteSel();
+      } else if (d.mode === 'imgmove') {
+        deleteImageById(d.imgId);
       } else {
         const next = M.cloneDoc(doc);
         next.comments = (next.comments ?? []).filter((c) => c.id !== d.commentId);
@@ -3045,6 +3162,26 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
         commit(next, 'Перемещена метка ревью');
       } else if (!d.moved) {
         setCommentEdit({ id: comment.id, x: comment.x, y: comment.y, text: comment.text });
+      }
+    } else if (d.mode === 'imgmove') {
+      const img = (doc.images ?? []).find((item) => item.id === d.imgId);
+      if (!img) return;
+      if (d.moved && (Math.abs(d.preview.x - img.x) > 1e-6 || Math.abs(d.preview.y - img.y) > 1e-6)) {
+        const next = M.cloneDoc(doc);
+        next.images = (next.images ?? []).map((item) => item.id === d.imgId
+          ? { ...item, x: d.preview.x, y: d.preview.y }
+          : item);
+        commit(next, 'Перемещена картинка-подложка');
+      }
+    } else if (d.mode === 'imgresize') {
+      const img = (doc.images ?? []).find((item) => item.id === d.imgId);
+      if (!img) return;
+      if (d.moved && (Math.abs(d.previewW - img.w) > 1e-6 || Math.abs(d.previewH - img.h) > 1e-6)) {
+        const next = M.cloneDoc(doc);
+        next.images = (next.images ?? []).map((item) => item.id === d.imgId
+          ? { ...item, w: d.previewW, h: d.previewH }
+          : item);
+        commit(next, 'Масштаб картинки-подложки');
       }
     } else if (d.mode === 'marquee') {
       const x1 = Math.min(d.startWorld.x, d.curWorld.x), x2 = Math.max(d.startWorld.x, d.curWorld.x);
@@ -3174,6 +3311,7 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
       case 'edit.delete':
         // В «Выборе» Del удаляет узел, если он выбран, иначе — элементы.
         if (tool === 'select' && editNode != null && editEnt) deleteEditNode(editEnt.id, editNode);
+        else if (activeImageId && !sel.size) deleteImageById(activeImageId);
         else deleteSel();
         return;
       case 'edit.rotate':
@@ -3412,6 +3550,21 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
         ctx.stroke();
       }
 
+      // Картинки-подложки (схема подключений) — под геометрией платы;
+      // перетаскиваемая/масштабируемая рисуется в оверлее как превью.
+      {
+        const dr = drag.current;
+        const movingImg = dr && (dr.mode === 'imgmove' || dr.mode === 'imgresize') && dr.moved ? dr.imgId : null;
+        for (const img of doc.images ?? []) {
+          if (img.id === movingImg) continue;
+          const bmp = getImageBitmap(img.src, () => setImgTick((t) => t + 1));
+          drawBoardImage(ctx, view, img, bmp, {
+            alpha: imgOpPreview != null && img.id === activeImageId ? imgOpPreview : undefined,
+            selected: img.id === activeImageId,
+          });
+        }
+      }
+
       // документ: примитивы вне видимого прямоугольника не рисуются
       const cA = toWorld(view, 0, 0), cB = toWorld(view, size.w, size.h);
       const clipPad = 4 / view.s + 2;
@@ -3563,6 +3716,21 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
         ctx.restore();
       }
 
+      // Превью перетаскиваемой/масштабируемой картинки-подложки
+      {
+        const dr = drag.current;
+        if (dr && (dr.mode === 'imgmove' || dr.mode === 'imgresize') && dr.moved) {
+          const img = (doc.images ?? []).find((item) => item.id === dr.imgId);
+          if (img) {
+            const preview: M.BoardImage = dr.mode === 'imgmove'
+              ? { ...img, x: dr.preview.x, y: dr.preview.y }
+              : { ...img, w: dr.previewW, h: dr.previewH };
+            const bmp = getImageBitmap(img.src, () => setImgTick((t) => t + 1));
+            drawBoardImage(ctx, view, preview, bmp, { preview: true, alpha: img.op });
+          }
+        }
+      }
+
       // Комментарии ревью — отдельные экранные карточки, не геометрия Gerber/ЧПУ.
       const movingComment = drag.current?.mode === 'comment' && drag.current.moved ? drag.current.commentId : null;
       for (const comment of doc.comments ?? []) {
@@ -3577,6 +3745,7 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
     doc, zEnts, substrate, view, hidden, hiddenEnts, sel, gridConf, defs.showAxes,
     defs.rtHoleClear, size, tool, routeMode, activeNet, netGeometry, theme, colors, toPx,
     selGroups, dragTick, activeCommentId, perfLevel.level,
+    imgTick, imgOpPreview, activeImageId,
   ]);
 
   // «Тест цепи»: отдельный слой мигает через CSS, не перерисовывая плату
@@ -4366,6 +4535,7 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
           {tb('new', 'Новая плата', () => setDialog('new'))}
           {tb('open', 'Открыть локальный файл (Ctrl+O)', () => fileRef.current?.click())}
           {tb('save', cloudUser ? 'Сохранить на сервере (Ctrl+S)' : 'Скачать проект (Ctrl+S)', savePrimary)}
+          {tb('png', 'Вставить картинку-подложку (схему подключений)…', () => imgFileRef.current?.click())}
           <MenuBtn
             title="Экспорт и операции с платой"
             learn="tb-export"
@@ -4388,6 +4558,7 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
               { icon: 'inventory', label: 'Перечень площадок и отверстий…', onClick: () => setDialog('inventory') },
               { icon: 'inventory', label: 'Статистика платы…', onClick: () => setDialog('stats') },
               { icon: 'png', label: 'Изображение → шелкография…', onClick: () => setDialog('imgimport') },
+              { icon: 'png', label: 'Картинка-подложка на поле (схема подключений)…', onClick: () => imgFileRef.current?.click() },
               { sep: true },
               { icon: 'gear', label: 'Настройки…', kbd: 'Ctrl+,', onClick: () => setDialog('settings') },
             ]}
@@ -5091,10 +5262,51 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
             aria-label="Корзина"
             title="Корзина: перетащите сюда объект, чтобы удалить. Тап по корзине с выделением тоже удалит."
             onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => { if (sel.size) deleteSel(); }}
+            onClick={() => {
+              if (sel.size) deleteSel();
+              else if (activeImageId) deleteImageById(activeImageId);
+            }}
           >
             <Ic n="trash" size={18} />
           </div>
+          {/* панель выбранной картинки-подложки: прозрачность, размер, удаление */}
+          {activeImageId && (() => {
+            const img = (doc.images ?? []).find((im) => im.id === activeImageId);
+            if (!img) return null;
+            const opNow = imgOpPreview ?? img.op ?? IMAGE_DEFAULT_OP;
+            return (
+              <div className="img-chip" role="group" aria-label="Картинка-подложка">
+                <div className="img-chip-t">
+                  Картинка-подложка{img.name ? ` · ${img.name}` : ''}
+                  <button type="button" className="img-chip-x" title="Снять выделение"
+                    onClick={() => setActiveImageId(null)}>×</button>
+                </div>
+                <label className="img-chip-row">
+                  <span>Прозрачность</span>
+                  <input
+                    type="range" min={5} max={100} value={Math.round(opNow * 100)}
+                    onChange={(e) => setImgOpPreview(Number(e.target.value) / 100)}
+                    onPointerUp={() => { if (imgOpPreview != null) setImageOp(img.id, imgOpPreview); }}
+                    onBlur={() => { if (imgOpPreview != null) setImageOp(img.id, imgOpPreview); }}
+                  />
+                  <b>{Math.round(opNow * 100)}%</b>
+                </label>
+                <div className="img-chip-row">
+                  <span>Размер</span>
+                  <button type="button" className="btn" title="Уменьшить"
+                    onClick={() => scaleImage(img.id, 0.8)}>−25%</button>
+                  <button type="button" className="btn" title="Увеличить"
+                    onClick={() => scaleImage(img.id, 1.25)}>+25%</button>
+                  <b>{M.fmt(img.w)}×{M.fmt(img.h)} мм</b>
+                </div>
+                <div className="img-chip-row">
+                  <button type="button" className="btn danger" onClick={() => deleteImageById(img.id)}>
+                    Удалить картинку
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
           <input
             ref={fileRef} type="file" accept=".json,.lay6,application/json"
             style={{ display: 'none' }}
@@ -5111,6 +5323,21 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
               const f = e.target.files?.[0];
               if (f) importLibJson(f);
               e.target.value = '';
+            }}
+          />
+          <input
+            ref={imgFileRef} type="file" accept="image/*"
+            style={{ display: 'none' }}
+            onChange={async (e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (!f) return;
+              try {
+                const { src, w, h } = await compressImageFile(f);
+                addImageFromDataUrl(src, w, h, f.name);
+              } catch (err) {
+                setTrackMsg({ msg: String((err as Error)?.message ?? err), ok: false });
+              }
             }}
           />
         </div>

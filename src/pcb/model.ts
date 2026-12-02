@@ -210,6 +210,22 @@ export interface BoardComment {
   resolved?: boolean;
 }
 
+/** Картинка-подложка на рабочем поле (схема подключений, референс) — не геометрия. */
+export interface BoardImage {
+  id: string;
+  /** левый нижний угол в мире, мм */
+  x: number;
+  y: number;
+  /** размер в мм (h — вверх, как и вся система координат мира) */
+  w: number;
+  h: number;
+  /** dataURL (уже ужатый при вставке) */
+  src: string;
+  /** прозрачность 0…1, по умолчанию 0.75 */
+  op?: number;
+  name?: string;
+}
+
 /** Производственные атрибуты панелизации, не являющиеся обычной геометрией платы. */
 export interface PanelInfo {
   cols: number;
@@ -235,6 +251,7 @@ export interface Doc {
   ignoredClearance?: string[]; // geometry-bound DRC exceptions, stored in JSON projects
   groups?: Group[]; // сохраняются в проекте JSON, не в Sprint-Layout
   comments?: BoardComment[]; // заметки ревью: JSON/облако, отдельно от производственной геометрии
+  images?: BoardImage[]; // картинки-подложки (схемы): JSON/облако, не попадают в производство
 }
 
 export const LAYERS: { id: LayerId; ru: string; short: string; color: string }[] = [
