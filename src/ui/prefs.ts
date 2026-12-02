@@ -26,6 +26,8 @@ export interface Prefs {
   historyDepth: number;
   /** спрашивать подтверждение перед удалением выделенного (Del) */
   confirmDelete: boolean;
+  /** уровень пользователя: новичок — все пояснения; опытный — без «воды» */
+  mode: 'novice' | 'expert';
 
   // ---------------- холст и курсор ----------------
   /** перекрестие по курсору во всю ширину холста */
@@ -98,6 +100,7 @@ export const DEFAULT_PREFS: Prefs = {
   autosaveMs: 600,
   historyDepth: 0,
   confirmDelete: false,
+  mode: 'novice',
 
   crosshair: true,
   cursorLabel: true,
@@ -155,6 +158,7 @@ export const normalizePrefs = (p?: Partial<Prefs> | null): Prefs => {
     autosaveMs: num(s.autosaveMs, DEFAULT_PREFS.autosaveMs, 200, 60_000),
     historyDepth: Math.round(num(s.historyDepth, DEFAULT_PREFS.historyDepth, 0, 1000)),
     confirmDelete: bool(s.confirmDelete, DEFAULT_PREFS.confirmDelete),
+    mode: pick(s.mode, ['novice', 'expert'], DEFAULT_PREFS.mode),
 
     crosshair: bool(s.crosshair, DEFAULT_PREFS.crosshair),
     cursorLabel: bool(s.cursorLabel, DEFAULT_PREFS.cursorLabel),

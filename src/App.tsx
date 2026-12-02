@@ -908,10 +908,12 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
     document.documentElement.dataset.theme = theme;
     // «Компактный интерфейс» — плотнее шапка, панели и поля (см. styles.css)
     document.documentElement.dataset.compact = prefs.compactUi ? '1' : '0';
+    // «Опытный» прячет пояснения по всему интерфейсу (см. styles.css)
+    document.documentElement.dataset.mode = prefs.mode;
     setCanvasTheme(theme, canvasOverrides(colors, theme));
     applyCustomColors(colors, theme);
     try { localStorage.setItem(THEME_KEY, theme); } catch { /* ignore */ }
-  }, [theme, colors, prefs.compactUi]);
+  }, [theme, colors, prefs.compactUi, prefs.mode]);
 
   // ---------------- размер холста ----------------
   useEffect(() => {
@@ -4792,7 +4794,7 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
           layers={M.boardLayers(doc)} setLayers={setBoardLayers}
         />
         <div style={{ flex: 1 }} />
-        <div className="hint" style={{ padding: '0 12px 10px' }}>
+        <div className="hint keep" style={{ padding: '0 12px 10px' }}>
           Плата: {M.fmt(substrate.bounds[2] - substrate.bounds[0])} × {M.fmt(substrate.bounds[3] - substrate.bounds[1])} мм<br />
           {substrate.openChains > 0 && <><span role="status">Контур не замкнут. Соедините концы линий.{substrate.fallback ? ' Пока используется размер рабочего поля.' : ''}</span><br /></>}
           Элементов: {doc.entities.length} · Выделено: {sel.size}
@@ -4967,14 +4969,10 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
   ]);
 
   const rightColumn = useMemo(() => (
-    <div className="side right" style={{ width: clampW(sidesConf.rightW) }}>
-      <button
-        type="button"
-        className="side-collapse"
-        title="Свернуть панель свойств"
-        aria-label="Свернуть панель свойств"
-        onClick={() => toggleRight(false)}
-      >›</button>
+    <div
+      className={`side right${sidesConf.showRight ? '' : ' side-closed'}`}
+      style={{ width: sidesConf.showRight ? clampW(sidesConf.rightW) : 0 }}
+    >
       <div className="pane-full">
         {tool === 'route' && <>
           <div className="props route-modes">
@@ -5265,16 +5263,6 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
             onQuery={(q) => { setFindQuery(q); setFindActive(0); }}
             onActive={setFindActive} onPick={pickFind} onClose={() => setFindOpen(false)} />}
           {showDock && toolDock}
-          {/* правая панель свойств свёрнута — язычок, чтобы вернуть её */}
-          {!sidesConf.showRight && (
-            <button
-              type="button"
-              className="side-expand"
-              title="Показать панель свойств"
-              aria-label="Показать панель свойств"
-              onClick={() => toggleRight(true)}
-            >‹</button>
-          )}
           {/* мини-корзина: перетащите сюда объект — он удалится (на планшете — вместо Del) */}
           <div
             ref={trashRef}
@@ -5363,7 +5351,15 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
           />
         </div>
 
-        {sidesConf.showRight && rightColumn}
+        {/* язычок у края панели: свернуть/развернуть, панель не перекрывает */}
+        <button
+          type="button"
+          className="side-tab"
+          title={sidesConf.showRight ? 'Свернуть панель свойств' : 'Показать панель свойств'}
+          aria-label={sidesConf.showRight ? 'Свернуть панель свойств' : 'Показать панель свойств'}
+          onClick={() => toggleRight(!sidesConf.showRight)}
+        >{sidesConf.showRight ? '›' : '‹'}</button>
+        {rightColumn}
       </div>
 
       {learnAsk && !practice && (
@@ -5406,7 +5402,7 @@ export default function App({ cloudUser, onLogout }: { cloudUser?: CloudUser; on
         {trackMsg.msg && trackMsg.ok === false && (
           <span className="status-alert" title={trackMsg.msg}>{trackMsg.msg}</span>
         )}
-        {prefs.statusHint && <span>{toolMeta.name}: {toolMeta.hint}</span>}
+        {prefs.statusHint && prefs.mode !== 'expert' && <span>{toolMeta.name}: {toolMeta.hint}</span>}
         <span className="lg" title={cloudUser ? `${activeCloud?.name ?? 'Черновик'}: ${cloudSaveLabel(cloudStatus)}${cloudMessage ? ' · ' + cloudMessage : ''}` : 'Локальный режим без сервера проектов'}>
           <span className={'pulse' + (cloudUser && (cloudStatus === 'error' || cloudStatus === 'conflict') ? ' cloud-pulse-error' : '')} />
           {cloudUser ? `Облако · ${cloudStatus === 'saved' ? 'сохранено' : cloudStatus === 'saving' ? 'сохраняем' : cloudStatus === 'error' ? 'ошибка' : cloudStatus === 'conflict' ? 'конфликт' : activeCloud ? 'изменено' : 'черновик'}` : 'локально · офлайн'}

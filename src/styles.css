@@ -454,23 +454,30 @@ button { font: inherit; color: inherit; background: none; border: none; }
   width: 250px; background: var(--surface); border-right: 1px solid var(--line);
   display: flex; flex-direction: column; overflow: hidden; flex: none;
 }
-.side.right { width: 274px; border-right: none; border-left: 1px solid var(--line); overflow: hidden; position: relative; }
+.side.right {
+  width: 274px; border-right: none; border-left: 1px solid var(--line);
+  overflow: hidden; position: relative;
+  transition: width .22s ease, border-left-width .22s ease;
+}
+.side.right.side-closed { border-left-width: 0; }
 
-/* язычки сворачивания правой панели свойств */
-.side-collapse, .side-expand {
-  position: absolute; top: 50%; transform: translateY(-50%); z-index: 7;
-  width: 15px; height: 64px; padding: 0;
+/* язычок сворачивания правой панели: живёт МЕЖДУ холстом и панелью,
+   ничего не перекрывает, работает и как «развернуть» у правого края */
+.side-tab {
+  flex: none; width: 15px; padding: 0;
   display: flex; align-items: center; justify-content: center;
   background: var(--surface); color: var(--text-2);
-  border: 1px solid var(--line); cursor: pointer;
-  font-size: 13px; line-height: 1;
+  border: none; border-left: 1px solid var(--line); cursor: pointer;
+  font-size: 13px; line-height: 1; z-index: 7;
+  transition: color .15s ease;
 }
-.side-collapse { left: 0; border-left: none; border-radius: 0 8px 8px 0; }
-.side-expand { right: 0; border-right: none; border-radius: 8px 0 0 8px; z-index: 6; }
-.side-collapse:hover, .side-expand:hover { color: var(--text); }
-@media (pointer: coarse) {
-  .side-collapse, .side-expand { width: 20px; height: 84px; }
-}
+.side-tab:hover { color: var(--text); }
+@media (pointer: coarse) { .side-tab { width: 20px; } }
+
+/* ---------- режим «опытный»: без пояснений и воды ---------- */
+html[data-mode='expert'] .hint { display: none; }
+/* keep — блоки с полезными данными/предупреждениями, а не пояснениями */
+html[data-mode='expert'] .hint.keep { display: block; }
 /* Панель свойств длиннее доступной высоты (например, настройки автотрассировки).
    Скролл должен быть у внутренней колонки, а не у внешнего flex-контейнера:
    иначе .pane-full обрезает содержимое и колесо не прокручивает настройки. */
