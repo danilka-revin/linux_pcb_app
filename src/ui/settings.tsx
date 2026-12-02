@@ -48,7 +48,7 @@ interface Section {
 
 const SECTIONS: Section[] = [
   { id: 'learn', icon: 'learn', title: 'Обучение', hint: 'Туры, быстрый старт и подсказки для новичков', keys: 'обучение тур туры новичок старт помощь подсказка демо демонстрация первая плата' },
-  { id: 'general', icon: 'gear', title: 'Общие', hint: 'Тема, цвета, автосохранение, отмена', keys: 'тема цвет акцент автосохранение история отмена обновления запуск' },
+  { id: 'general', icon: 'gear', title: 'Общие', hint: 'Тема, цвета, автосохранение, отмена', keys: 'тема цвет акцент автосохранение история отмена обновления запуск уровень новичок опытный режим интерфейса подсказки вода' },
   { id: 'presets', icon: 'palette', title: 'Пресеты', hint: 'Темы оформления, технология, сетка, вид, свои профили', keys: 'пресет пресеты шаблон тема темы оформление цвет nord dracula solarized monokai профиль профили технология лут фоторезист чпу завод smd силовая сетка печать размер платы' },
   { id: 'interface', icon: 'uib', title: 'Интерфейс', hint: 'Панели, кнопки, строка состояния', keys: 'интерфейс панель кнопки тулбар док вкладки ширина компактный статус' },
   { id: 'grid', icon: 'grid', title: 'Сетка и привязка', hint: 'Шаг, вид, начало, привязка к объектам', keys: 'сетка шаг mil мм привязка снап объекты оси точки линии перекрестия' },
@@ -595,6 +595,16 @@ export function SettingsWindow(props: SettingsWindowProps) {
       case 'general':
         return (
           <>
+            <Block title="Уровень пользователя" note="«Опытный» убирает пояснения и подсказки по всему интерфейсу — текста становится заметно меньше.">
+              <Row label="Режим интерфейса">
+                <Choice<'novice' | 'expert'>
+                  value={prefs.mode}
+                  options={[['novice', 'Новичок'], ['expert', 'Опытный']]}
+                  onChange={(v) => setPrefs({ mode: v, statusHint: v === 'novice' })}
+                />
+              </Row>
+            </Block>
+
             <Block title="Оформление">
               <Row label="Тема" hint="Тёмная по умолчанию, светлая — для печати и светлых помещений">
                 <Choice<ThemeId>
@@ -778,16 +788,6 @@ export function SettingsWindow(props: SettingsWindowProps) {
                   />
                 ))}
               </div>
-            </Block>
-
-            <Block title="Уровень пользователя" note="«Опытный» убирает пояснения и подсказки по всему интерфейсу — текста становится заметно меньше.">
-              <Row label="Режим интерфейса">
-                <Choice<'novice' | 'expert'>
-                  value={prefs.mode}
-                  options={[['novice', 'Новичок'], ['expert', 'Опытный']]}
-                  onChange={(v) => setPrefs({ mode: v, statusHint: v === 'novice' })}
-                />
-              </Row>
             </Block>
 
             <Block title="Вид интерфейса">
