@@ -219,15 +219,17 @@ await calib();
 
 // --- сворачивание правой панели свойств -----------------------------------
 {
-  const collapse = q('.side-collapse');
-  assert.ok(collapse, 'язычок сворачивания на панели');
-  await act(async () => { collapse!.dispatchEvent(new win.MouseEvent('click', { bubbles: true })); await frame(); });
-  assert.ok(!q('.side.right'), 'панель свёрнута');
-  const expand = q('.side-expand');
-  assert.ok(expand, 'язычок возврата появился');
-  await act(async () => { expand!.dispatchEvent(new win.MouseEvent('click', { bubbles: true })); await frame(); });
-  assert.ok(q('.side.right'), 'панель развёрнута');
-  assert.ok(q('.side-collapse'), 'язычок сворачивания вернулся');
+  const tab = q('.side-tab');
+  assert.ok(tab, 'язычок сворачивания есть');
+  assert.ok(q('.side.right') && !q('.side.right')!.className.includes('side-closed'), 'панель открыта');
+  await act(async () => { tab!.dispatchEvent(new win.MouseEvent('click', { bubbles: true })); await frame(); });
+  const closed = q('.side.right')!;
+  assert.ok(closed.className.includes('side-closed'), 'панель свёрнута (класс)');
+  assert.equal(closed.style.width, '0px', 'ширина панели 0');
+  assert.equal(q('.side-tab')!.textContent, '‹', 'иконка возврата');
+  await act(async () => { q('.side-tab')!.dispatchEvent(new win.MouseEvent('click', { bubbles: true })); await frame(); });
+  assert.ok(!q('.side.right')!.className.includes('side-closed'), 'панель развёрнута');
+  assert.notEqual(q('.side.right')!.style.width, '0px', 'ширина возвращена');
 }
 
 console.log('IMAGES DOM OK: фильтрация, выбор, приоритет объектов, перетаскивание, маркер, +25%, прозрачность, удаление, сворачивание панели');

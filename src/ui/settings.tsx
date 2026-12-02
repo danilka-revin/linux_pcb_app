@@ -780,6 +780,16 @@ export function SettingsWindow(props: SettingsWindowProps) {
               </div>
             </Block>
 
+            <Block title="Уровень пользователя" note="«Опытный» убирает пояснения и подсказки по всему интерфейсу — текста становится заметно меньше.">
+              <Row label="Режим интерфейса">
+                <Choice<'novice' | 'expert'>
+                  value={prefs.mode}
+                  options={[['novice', 'Новичок'], ['expert', 'Опытный']]}
+                  onChange={(v) => setPrefs({ mode: v, statusHint: v === 'novice' })}
+                />
+              </Row>
+            </Block>
+
             <Block title="Вид интерфейса">
               <div className="pc-grid">
                 {UI_PRESETS.map((p) => (
