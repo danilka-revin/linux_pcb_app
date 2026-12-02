@@ -373,7 +373,13 @@ export function useUpdater(version: string | null, enabled = true) {
         : avail
           ? `Доступна новая версия ${st.to}${st.behind > 1 ? ` — новых коммитов: ${st.behind}` : ''}. Нажмите, чтобы обновить${st.latestMsg ? `\n${st.latestMsg}` : ''}`
           : 'Обновить программу из ветки main (GitHub)'}
-      onClick={openDialog}
+      onClick={() => {
+        // Android-сборка: обновление проверяет и ставит нативный модуль (GitHub),
+        // веб-диалог обновления тут не нужен
+        const psbees = (window as { psbees?: { checkUpdate?: () => void } }).psbees;
+        if (psbees && typeof psbees.checkUpdate === 'function') { psbees.checkUpdate(); return; }
+        openDialog();
+      }}
     >
       <Ic n="update" size={16} />
       {' '}{busy ? `${pct ?? 0}%` : 'Обновить'}
