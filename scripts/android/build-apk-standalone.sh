@@ -37,8 +37,10 @@ ANDROID_JAR="$MINAPK/tools/android.jar"
 ECJ="$MINAPK/tools/ecj-3.45.0.jar"
 D8="$MINAPK/tools/d8.jar"
 APKSIGNER="$MINAPK/tools/apksigner.jar"
-KEYSTORE="$ROOT/android/psbees.keystore"
-KS_PASS="psbees"
+KEYSTORE="${PSBEES_KEYSTORE_FILE:-$ROOT/release/signing/psbees.keystore}"
+KS_PASS="${PSBEES_KEYSTORE_PASSWORD:-}"
+KEY_ALIAS="${PSBEES_KEY_ALIAS:-psbees}"
+KEY_PASS="${PSBEES_KEY_PASSWORD:-$KS_PASS}"
 
 log() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
@@ -172,19 +174,30 @@ EOF
 # ---------------------------------------------------------------- подпись
 
 log "Подпись APK"
+mkdir -p "$(dirname "$KEYSTORE")" release
+PASS_FILE="$(dirname "$KEYSTORE")/password"
+if [ -z "$KS_PASS" ] && [ -f "$PASS_FILE" ]; then KS_PASS=$(cat "$PASS_FILE"); fi
 if [ ! -f "$KEYSTORE" ]; then
-  echo "создаю ключ подписи: $KEYSTORE (пароль: $KS_PASS — сохраните файл!)"
+  if [ -z "$KS_PASS" ]; then
+    KS_PASS=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
+    KEY_PASS="$KS_PASS"
+    (umask 077; printf '%s' "$KS_PASS" > "$PASS_FILE")
+    echo "WARNING: created signing key and local password file. Back both up securely for future updates."
+  fi
   "$KEYTOOL" -genkeypair -v \
-    -keystore "$KEYSTORE" -alias psbees \
+    -keystore "$KEYSTORE" -alias "$KEY_ALIAS" \
     -keyalg RSA -keysize 2048 -validity 10000 \
-    -storepass "$KS_PASS" -keypass "$KS_PASS" \
+    -storepass "$KS_PASS" -keypass "$KEY_PASS" \
     -dname "CN=PSBees, O=PSBees, C=RU"
 fi
+if [ -z "$KS_PASS" ] || [ -z "$KEY_PASS" ]; then
+  echo "Set PSBEES_KEYSTORE_PASSWORD and PSBEES_KEY_PASSWORD for the signing keystore." >&2
+  exit 1
+fi
 
-mkdir -p release
 "$JAVA" -jar "$APKSIGNER" sign \
-  --ks "$KEYSTORE" --ks-key-alias psbees \
-  --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" \
+  --ks "$KEYSTORE" --ks-key-alias "$KEY_ALIAS" \
+  --ks-pass "pass:$KS_PASS" --key-pass "pass:$KEY_PASS" \
   --out "$ROOT/release/PSBees.apk" \
   "$BUILD/unsigned.apk"
 
