@@ -1,7 +1,7 @@
 {
   "name": "psbees",
   "private": true,
-  "version": "1.6.6",
+  "version": "1.6.7",
   "type": "module",
   "main": "electron/main.mjs",
   "description": "PSBees — редактор печатных плат (Sprint-Layout .lay6/.lmk) для Linux и Windows",
@@ -168,6 +168,44 @@
     },
     "portable": {
       "artifactName": "PSBees-portable-${version}.${ext}"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "Development",
+      "artifactName": "PSBees-${version}-${arch}.${ext}"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.developer-tools",
+      "artifactName": "PSBees-${version}-${arch}.${ext}"
     }
   }
 }
